@@ -1,16 +1,117 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import api from '@/services/api'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
 
 const router = useRouter()
 
-// 1. Data Pasien Aktif dari localStorage
+// 1. Data Pasien Aktif dari backend (/me) & fallback localStorage
 const activeUser = ref({
-  namaLengkap: 'Rahmawati',
-  email: 'rahmawati@gmail.com'
+  namaLengkap: 'Pasien',
+  email: ''
 })
+
+// 2. Data Poli & Dokter dari API backend
+const poliList = ref([])
+const allDoctors = ref([])
+const isLoadingOptions = ref(false)
+const isCheckingQuota = ref(false)
+const isSubmittingBooking = ref(false)
+const quotaInfo = ref(null)
+
+// Helper format tanggal YYYY-MM-DD (lokal)
+const formatLocalDate = (dateObj) => {
+  const y = dateObj.getFullYear()
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0')
+  const d = String(dateObj.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+// Helper nama hari Indonesia dari string YYYY-MM-DD
+const getIndonesianDayName = (dateStr) => {
+  if (!dateStr) return ''
+  const parts = dateStr.split('-')
+  if (parts.length !== 3) return ''
+  const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10))
+  const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
+  return days[d.getDay()] || ''
+}
+
+// Helper format jam praktik dari objek jadwal
+const formatScheduleHours = (jadwal) => {
+  if (!jadwal?.jam_mulai) return 'Sesuai jadwal poli'
+  const start = String(jadwal.jam_mulai).slice(0, 5)
+  const end = jadwal.jam_selesai ? String(jadwal.jam_selesai).slice(0, 5) : ''
+  return end ? `${start} - ${end} WIB` : `${start} WIB`
+}
+
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
+}
+
+// Muat profil pasien, daftar poli, dan daftar dokter beserta jadwalnya
+const fetchBookingMasterData = async () => {
+  isLoadingOptions.value = true
+  try {
+    const [meRes, poliRes, dokterRes] = await Promise.all([
+      api.get('/me').catch(() => null),
+      api.get('/polis'),
+      api.get('/booking/dokter'),
+    ])
+
+    const me = meRes?.data?.data
+    if (me) {
+      activeUser.value = {
+        ...me,
+        namaLengkap: me.user_nama || 'Pasien',
+        email: me.user_email || '',
+        nik: me.user_nik || '',
+      }
+      try {
+        localStorage.setItem('kliniku_active_user', JSON.stringify(activeUser.value))
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    const rawPolis = Array.isArray(poliRes.data?.data) ? poliRes.data.data : []
+    poliList.value = rawPolis.map((p) => ({
+      id: p.poli_id,
+      nama: p.poli_nama,
+      keterangan: p.poli_keterangan || '',
+    }))
+
+    const rawDokters = Array.isArray(dokterRes.data?.data) ? dokterRes.data.data : []
+    allDoctors.value = rawDokters.map((d) => {
+      const jadwals = Array.isArray(d.jadwal) ? d.jadwal : []
+      const firstActive = jadwals.find((j) => j.status === 'aktif') || jadwals[0]
+      return {
+        id: d.dokter_user_id,
+        poliId: d.poli?.poli_id ?? null,
+        poliNama: d.poli?.poli_nama || '',
+        nama: d.nama || '-',
+        spesialisasi: d.spesialisasi || '',
+        jadwals,
+        defaultJamPraktek: formatScheduleHours(firstActive),
+        lokasiRuang: d.poli?.poli_nama || 'Poliklinik KLINIKU',
+        kuotaPenuh: false,
+      }
+    })
+  } catch (err) {
+    formErrorMessage.value = extractApiError(err, 'Gagal memuat daftar poli dan dokter dari server.')
+    hasFormError.value = true
+  } finally {
+    isLoadingOptions.value = false
+  }
+}
 
 onMounted(() => {
   try {
@@ -19,107 +120,18 @@ onMounted(() => {
       const parsed = JSON.parse(saved)
       if (parsed) {
         activeUser.value = {
-          namaLengkap: parsed.namaLengkap || 'Rahmawati',
-          email: parsed.email || 'rahmawati@gmail.com'
+          namaLengkap: parsed.namaLengkap || parsed.user_nama || 'Pasien',
+          email: parsed.email || parsed.user_email || '',
+          nik: parsed.nik || parsed.user_nik || '',
         }
       }
     }
   } catch (err) {
     console.error('Gagal memuat active user:', err)
   }
-})
 
-// 2. Data Dummy Poli & Dokter (Relasional)
-const poliList = [
-  {
-    id: 'gigi',
-    nama: 'Poli Gigi',
-    doctors: [
-      {
-        id: 'drg-rina',
-        nama: 'drg. Rina Permata, Sp.Ort',
-        jamPraktek: '10:00 - 13:00 WIB',
-        lokasiRuang: 'Gedung B, Lt.2 (Dental 1)',
-        kodePrefix: 'B',
-        kuotaPenuh: false
-      },
-      {
-        id: 'drg-budi',
-        nama: 'drg. Budi Santoso',
-        jamPraktek: '13:30 - 16:00 WIB',
-        lokasiRuang: 'Gedung B, Lt.2 (Dental 2)',
-        kodePrefix: 'B',
-        kuotaPenuh: true // Simulasi jadwal dokter kuota penuh
-      }
-    ]
-  },
-  {
-    id: 'umum',
-    nama: 'Poli Umum',
-    doctors: [
-      {
-        id: 'dr-andi',
-        nama: 'dr. Andi Wijaya',
-        jamPraktek: '08:00 - 12:00 WIB',
-        lokasiRuang: 'Gedung A, Lt.1 (R. 101)',
-        kodePrefix: 'A',
-        kuotaPenuh: false
-      },
-      {
-        id: 'dr-maya',
-        nama: 'dr. Maya Kusuma',
-        jamPraktek: '13:00 - 17:00 WIB',
-        lokasiRuang: 'Gedung A, Lt.1 (R. 103)',
-        kodePrefix: 'A',
-        kuotaPenuh: true // Simulasi jadwal dokter kuota penuh
-      }
-    ]
-  },
-  {
-    id: 'penyakit-dalam',
-    nama: 'Penyakit Dalam',
-    doctors: [
-      {
-        id: 'dr-sarah',
-        nama: 'dr. Sarah Amanda, Sp.PD',
-        jamPraktek: '09:00 - 11:30 WIB',
-        lokasiRuang: 'Gedung A, Lt.1 (R. 102)',
-        kodePrefix: 'C',
-        kuotaPenuh: false
-      },
-      {
-        id: 'dr-hendra',
-        nama: 'dr. Hendra Pratama, Sp.PD',
-        jamPraktek: '14:00 - 16:30 WIB',
-        lokasiRuang: 'Gedung A, Lt.1 (R. 105)',
-        kodePrefix: 'C',
-        kuotaPenuh: true // Simulasi jadwal dokter kuota penuh
-      }
-    ]
-  },
-  {
-    id: 'anak',
-    nama: 'Poli Anak',
-    doctors: [
-      {
-        id: 'dr-siti',
-        nama: 'dr. Siti Rahma, Sp.A',
-        jamPraktek: '09:00 - 13:00 WIB',
-        lokasiRuang: 'Gedung A, Lt.2 (R. 201)',
-        kodePrefix: 'D',
-        kuotaPenuh: false
-      },
-      {
-        id: 'dr-dimas',
-        nama: 'dr. Dimas Aditya, Sp.A',
-        jamPraktek: '13:30 - 16:30 WIB',
-        lokasiRuang: 'Gedung A, Lt.2 (R. 202)',
-        kodePrefix: 'D',
-        kuotaPenuh: true // Simulasi jadwal dokter kuota penuh
-      }
-    ]
-  }
-]
+  fetchBookingMasterData()
+})
 
 // 3. State Form dan Stepper
 const currentStep = ref(1) // 1 = Formulir, 2 = Konfirmasi, 3 = E-Tiket
@@ -129,7 +141,9 @@ const selectedDate = ref('')
 const keluhanAwal = ref('')
 
 const hasFormError = ref(false)
+const formErrorMessage = ref('')
 const showQuotaFullModal = ref(false)
+const quotaModalMessage = ref('Mohon maaf, kuota dokter pada tanggal tersebut sudah penuh. Silakan pilih tanggal lain atau pilih jadwal dokter lain.')
 const errors = ref({
   poli: false,
   dokter: false,
@@ -142,51 +156,133 @@ const toastMessage = ref('')
 
 // Rentang Tanggal (Hari ini s/d 7 hari ke depan)
 const minDate = computed(() => {
-  const d = new Date()
-  return d.toISOString().split('T')[0]
+  return formatLocalDate(new Date())
 })
 
 const maxDate = computed(() => {
   const d = new Date()
   d.setDate(d.getDate() + 7)
-  return d.toISOString().split('T')[0]
+  return formatLocalDate(d)
 })
 
-// Relasi Dropdown Dokter berdasarkan Poli
+// Relasi Dropdown Dokter berdasarkan Poli & tanggal terpilih
 const availableDoctors = computed(() => {
   if (!selectedPoliId.value) return []
-  const found = poliList.find(p => p.id === selectedPoliId.value)
-  return found ? found.doctors : []
+  const targetDay = getIndonesianDayName(selectedDate.value)
+
+  return allDoctors.value
+    .filter((d) => String(d.poliId) === String(selectedPoliId.value))
+    .map((d) => {
+      let jamPraktek = d.defaultJamPraktek
+      if (targetDay && d.jadwals.length > 0) {
+        const dayJadwal = d.jadwals.find(
+          (j) => String(j.hari_nama || '').toLowerCase() === targetDay.toLowerCase()
+        )
+        if (dayJadwal) {
+          jamPraktek = formatScheduleHours(dayJadwal)
+        }
+      }
+
+      // Gunakan jam jadwal dari cek-kuota jika dokter & tanggal ini sedang diperiksa
+      if (
+        quotaInfo.value &&
+        String(quotaInfo.value.dokter_user_id) === String(d.id) &&
+        quotaInfo.value.tanggal === selectedDate.value
+      ) {
+        if (quotaInfo.value.jadwal) {
+          jamPraktek = formatScheduleHours(quotaInfo.value.jadwal)
+        }
+      }
+
+      return {
+        ...d,
+        jamPraktek,
+        kuotaPenuh:
+          quotaInfo.value &&
+          String(quotaInfo.value.dokter_user_id) === String(d.id) &&
+          quotaInfo.value.tanggal === selectedDate.value
+            ? !quotaInfo.value.available || (quotaInfo.value.remaining ?? 0) <= 0
+            : d.kuotaPenuh,
+      }
+    })
 })
 
 const selectedPoliObj = computed(() => {
-  return poliList.find(p => p.id === selectedPoliId.value) || null
+  return poliList.value.find((p) => String(p.id) === String(selectedPoliId.value)) || null
 })
 
 const selectedDoctorObj = computed(() => {
-  return availableDoctors.value.find(d => d.id === selectedDoctorId.value) || null
+  return availableDoctors.value.find((d) => String(d.id) === String(selectedDoctorId.value)) || null
 })
+
+// Cek kuota dokter pada tanggal terpilih via POST /booking/cek-kuota
+const checkDoctorQuota = async () => {
+  if (!selectedDoctorId.value || !selectedDate.value) {
+    quotaInfo.value = null
+    return null
+  }
+
+  isCheckingQuota.value = true
+  try {
+    const res = await api.post('/booking/cek-kuota', {
+      dokter_user_id: selectedDoctorId.value,
+      tanggal: selectedDate.value,
+    })
+    const data = res.data?.data || {}
+    quotaInfo.value = {
+      ...data,
+      dokter_user_id: selectedDoctorId.value,
+      tanggal: selectedDate.value,
+    }
+    return quotaInfo.value
+  } catch (err) {
+    quotaInfo.value = null
+    throw err
+  } finally {
+    isCheckingQuota.value = false
+  }
+}
 
 // Reset dokter saat poli diganti
 const handlePoliChange = () => {
   selectedDoctorId.value = ''
+  quotaInfo.value = null
   errors.value.poli = false
+  formErrorMessage.value = ''
   if (!errors.value.dokter && !errors.value.tanggal) {
     hasFormError.value = false
   }
 }
 
-const handleDoctorChange = () => {
+const handleDoctorChange = async () => {
   errors.value.dokter = false
+  formErrorMessage.value = ''
   if (!errors.value.poli && !errors.value.tanggal) {
     hasFormError.value = false
   }
+
+  if (selectedDoctorId.value && selectedDate.value) {
+    try {
+      await checkDoctorQuota()
+    } catch (err) {
+      // Abaikan sementara sampai user lanjut ke tahap 2 atau tampilkan pesan jika perlu
+    }
+  }
 }
 
-const handleDateChange = () => {
+const handleDateChange = async () => {
   errors.value.tanggal = false
+  formErrorMessage.value = ''
   if (!errors.value.poli && !errors.value.dokter) {
     hasFormError.value = false
+  }
+
+  if (selectedDoctorId.value && selectedDate.value) {
+    try {
+      await checkDoctorQuota()
+    } catch (err) {
+      // Abaikan sementara sampai user lanjut ke tahap 2
+    }
   }
 }
 
@@ -209,7 +305,8 @@ const formatDateIndo = (dateStr) => {
 
 // Sensor / Masking Email (contoh: r***i@gmail.com)
 const maskedEmail = computed(() => {
-  const email = String(activeUser.value.email || 'rahmawati@gmail.com').trim()
+  const email = String(activeUser.value.email || '').trim()
+  if (!email) return '-'
   const parts = email.split('@')
   if (parts.length !== 2) return email
   const [name, domain] = parts
@@ -221,84 +318,102 @@ const maskedEmail = computed(() => {
 
 // Data Hasil Booking untuk E-Tiket
 const bookingResult = ref({
-  kodeRegistrasi: 'REC-20261122-B-010',
-  nomorAntrean: 'B-010',
-  poli: 'Poli Gigi',
-  dokter: 'drg. Rina Permata, Sp.Ort',
-  jamPraktek: '10:00 - 13:00 WIB',
-  lokasiRuang: 'Gedung B, Lt.2 (Dental 1)',
-  tanggalFormatted: 'Kamis, 19 Nov 2026'
+  antreanId: null,
+  kodeRegistrasi: '-',
+  nomorAntrean: '-',
+  poli: '-',
+  dokter: '-',
+  jamPraktek: '-',
+  lokasiRuang: '-',
+  tanggalFormatted: '-'
 })
 
-// Navigasi ke Tahap 2: Validasi Form & Pengecekan Kuota Dokter
-const handleToStep2 = () => {
-  let valid = true
+// Navigasi ke Tahap 2: Validasi Form & Pengecekan Kuota Dokter ke backend
+const handleToStep2 = async () => {
+  if (isCheckingQuota.value) return
+
   errors.value.poli = !selectedPoliId.value
   errors.value.dokter = !selectedDoctorId.value
   errors.value.tanggal = !selectedDate.value
   errors.value.keluhan = !keluhanAwal.value.trim()
 
   if (errors.value.poli || errors.value.dokter || errors.value.tanggal || errors.value.keluhan) {
+    formErrorMessage.value = 'Data Belum Lengkap!'
     hasFormError.value = true
-    valid = false
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
 
-  // Jika jadwal dokter sudah penuh pada tanggal yang dipilih
-  if (selectedDoctorObj.value?.kuotaPenuh) {
-    showQuotaFullModal.value = true
-    return
-  }
-
   hasFormError.value = false
-  currentStep.value = 2
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  formErrorMessage.value = ''
+
+  try {
+    const quota = await checkDoctorQuota()
+    if (!quota?.available || (quota?.remaining ?? 0) <= 0) {
+      quotaModalMessage.value =
+        quota?.message ||
+        'Mohon maaf, kuota dokter pada tanggal tersebut sudah penuh. Silakan pilih tanggal lain atau pilih jadwal dokter lain.'
+      showQuotaFullModal.value = true
+      return
+    }
+
+    currentStep.value = 2
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } catch (err) {
+    formErrorMessage.value = extractApiError(err, 'Gagal memeriksa ketersediaan kuota dokter.')
+    hasFormError.value = true
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 }
 
-// Navigasi ke Tahap 3: Simpan Booking
-const handleSaveBooking = () => {
-  // Pengecekan jika kuota penuh saat konfirmasi simpan
-  if (selectedDoctorObj.value?.kuotaPenuh) {
-    showQuotaFullModal.value = true
-    return
-  }
+// Navigasi ke Tahap 3: Simpan Booking ke backend (POST /booking)
+const handleSaveBooking = async () => {
+  if (isSubmittingBooking.value) return
 
-  const now = new Date()
-  const yyyy = now.getFullYear()
-  const mm = String(now.getMonth() + 1).padStart(2, '0')
-  const dd = String(now.getDate()).padStart(2, '0')
-  const dateCode = `${yyyy}${mm}${dd}`
-  const prefix = selectedDoctorObj.value?.kodePrefix || 'A'
-  const queueNumber = `${prefix}-010`
-  const regCode = `REC-${dateCode}-${prefix}-010`
+  isSubmittingBooking.value = true
+  hasFormError.value = false
+  formErrorMessage.value = ''
 
-  bookingResult.value = {
-    kodeRegistrasi: regCode,
-    nomorAntrean: queueNumber,
-    poli: selectedPoliObj.value?.nama || 'Poli Umum',
-    dokter: selectedDoctorObj.value?.nama || '',
-    jamPraktek: selectedDoctorObj.value?.jamPraktek || '',
-    lokasiRuang: selectedDoctorObj.value?.lokasiRuang || '',
-    tanggal: selectedDate.value || `${yyyy}-${mm}-${dd}`,
-    tanggalFormatted: formatDateIndo(selectedDate.value),
-    pasienNama: activeUser.value.namaLengkap,
-    nik: activeUser.value.nik || '3172345678987',
-    keluhanAwal: keluhanAwal.value.trim(),
-    createdAt: now.toISOString()
-  }
-
-  // Simpan data booking ke array kliniku_bookings di localStorage
   try {
-    const existing = JSON.parse(localStorage.getItem('kliniku_bookings') || '[]')
-    existing.push(bookingResult.value)
-    localStorage.setItem('kliniku_bookings', JSON.stringify(existing))
-  } catch (e) {
-    console.error('Gagal menyimpan booking ke localStorage:', e)
-  }
+    const res = await api.post('/booking', {
+      dokter_user_id: selectedDoctorId.value,
+      tanggal: selectedDate.value,
+      keluhan: keluhanAwal.value.trim(),
+    })
 
-  currentStep.value = 3
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+    const resData = res.data?.data || {}
+    bookingResult.value = {
+      antreanId: resData.antrean_id || null,
+      kodeRegistrasi: resData.antrean_qr_code || '-',
+      nomorAntrean: resData.antrean_nomor || '-',
+      poli: resData.poli?.poli_nama || selectedPoliObj.value?.nama || '-',
+      dokter: resData.dokter?.nama || selectedDoctorObj.value?.nama || '-',
+      jamPraktek: resData.jadwal?.jam_mulai
+        ? formatScheduleHours(resData.jadwal)
+        : (selectedDoctorObj.value?.jamPraktek || '-'),
+      lokasiRuang: resData.poli?.poli_nama || selectedPoliObj.value?.nama || 'Poliklinik KLINIKU',
+      tanggal: resData.antrean_tanggal || selectedDate.value,
+      tanggalFormatted: formatDateIndo(resData.antrean_tanggal || selectedDate.value),
+      pasienNama: activeUser.value.namaLengkap,
+      keluhanAwal: resData.catatan || keluhanAwal.value.trim(),
+    }
+
+    currentStep.value = 3
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } catch (err) {
+    const msg = extractApiError(err, 'Gagal menyimpan pemesanan antrean. Silakan coba kembali.')
+    if (/penuh|kuota|cuti|tidak praktik|tidak tersedia/i.test(msg)) {
+      quotaModalMessage.value = msg
+      showQuotaFullModal.value = true
+    } else {
+      formErrorMessage.value = msg
+      hasFormError.value = true
+      currentStep.value = 1
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  } finally {
+    isSubmittingBooking.value = false
+  }
 }
 
 // Aksi tombol "Buat Janji Ulang" di pop-up kuota dokter penuh
@@ -307,7 +422,9 @@ const handleBuatJanjiUlang = () => {
   currentStep.value = 1
   selectedDoctorId.value = ''
   selectedDate.value = ''
+  quotaInfo.value = null
   hasFormError.value = false
+  formErrorMessage.value = ''
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
@@ -411,7 +528,7 @@ const handleDownloadTicket = () => {
             <line x1="12" y1="8" x2="12" y2="12" />
             <line x1="12" y1="16" x2="12.01" y2="16" />
           </svg>
-          <span class="text-sm">Data Belum Lengkap!</span>
+          <span class="text-sm">{{ formErrorMessage || 'Data Belum Lengkap!' }}</span>
         </div>
 
         <!-- Kartu Form Putih -->
@@ -569,10 +686,11 @@ const handleDownloadTicket = () => {
         <button
           type="button"
           @click="handleToStep2"
-          class="w-full bg-[#6D314F] hover:bg-[#55233C] text-white font-semibold rounded-xl py-3.5 mt-5 flex items-center justify-center gap-2 transition-all active:scale-[0.985] shadow-sm cursor-pointer"
+          :disabled="isCheckingQuota || isLoadingOptions"
+          class="w-full bg-[#6D314F] hover:bg-[#55233C] text-white font-semibold rounded-xl py-3.5 mt-5 flex items-center justify-center gap-2 transition-all active:scale-[0.985] shadow-sm cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed"
         >
-          <span>Konfirmasi Booking</span>
-          <span class="text-base">→</span>
+          <span>{{ isCheckingQuota ? 'Memeriksa Kuota...' : 'Konfirmasi Booking' }}</span>
+          <span v-if="!isCheckingQuota" class="text-base">→</span>
         </button>
       </section>
 
@@ -608,7 +726,7 @@ const handleDownloadTicket = () => {
                 <svg class="w-3.5 h-3.5 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                <span>SIP Terverifikasi • Kuota Tersedia</span>
+                <span>SIP Terverifikasi • {{ quotaInfo?.remaining !== undefined ? `Sisa Kuota: ${quotaInfo.remaining}` : 'Kuota Tersedia' }}</span>
               </div>
             </div>
           </div>
@@ -697,9 +815,10 @@ const handleDownloadTicket = () => {
           <button
             type="button"
             @click="handleSaveBooking"
-            class="w-full bg-[#6D314F] hover:bg-[#55233C] text-white font-semibold rounded-xl py-3.5 text-sm transition-all active:scale-[0.985] shadow-sm cursor-pointer"
+            :disabled="isSubmittingBooking"
+            class="w-full bg-[#6D314F] hover:bg-[#55233C] text-white font-semibold rounded-xl py-3.5 text-sm transition-all active:scale-[0.985] shadow-sm cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed"
           >
-            Simpan
+            {{ isSubmittingBooking ? 'Menyimpan...' : 'Simpan' }}
           </button>
           <button
             type="button"
@@ -1003,7 +1122,7 @@ const handleDownloadTicket = () => {
 
           <!-- Pesan Deskripsi -->
           <p class="text-[13px] text-[#2D2428] leading-[1.55] max-w-[280px] mb-6 m-0">
-            Mohon maaf, kuota dokter pada tanggal tersebut sudah penuh. Silakan pilih tanggal lain atau pilih jadwal dokter lain.
+            {{ quotaModalMessage }}
           </p>
 
           <!-- Tombol Buat Janji Ulang -->

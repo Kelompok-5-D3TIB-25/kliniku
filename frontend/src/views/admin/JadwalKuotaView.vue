@@ -1,6 +1,7 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
+import api from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
@@ -8,12 +9,22 @@ const router = useRouter()
 const showLogoutModal = ref(false)
 const logoLoadError = ref(false)
 
+// Format tanggal hari ini
+const formatTodayIndo = () => {
+  return new Date().toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+}
+
 // Data Admin Aktif
 const adminUser = ref({
-  nama: 'Siti Rahmawati',
+  nama: 'Admin Loket',
   role: 'Admin Loket',
   statusSistem: 'Online',
-  tanggalHariIni: 'Kamis, 24 Okt 2024'
+  tanggalHariIni: formatTodayIndo()
 })
 
 // Search & Filter State
@@ -24,121 +35,161 @@ const showFilterDropdown = ref(false)
 const currentPage = ref(1)
 const itemsPerPage = 6
 
-// Data Jadwal & Kuota Dokter
-const doctorSchedules = ref([
-  {
-    id: 'doc-001',
-    initial: 'SA',
-    nama: 'dr. Sarah Amanda, Sp.PD',
-    spesialis: 'Poli Penyakit Dalam',
-    sip: 'SIP: 446/SIP.D/2021/0491',
-    hari: ['Senin', 'Rabu', 'Jumat'],
-    jam: '08:00 - 13:00 WIB',
-    durasi: 'Durasi: 5 Jam (Sesi Pagi)',
-    kuotaTerpakai: 26,
-    kuotaMaksimal: 30,
-    status: 'Aktif',
-    keteranganStatus: ''
-  },
-  {
-    id: 'doc-002',
-    initial: 'HW',
-    nama: 'dr. Hendra Wijaya, Sp.A',
-    spesialis: 'Poli Anak (Pediatri)',
-    sip: 'SIP: 446/SIP.D/2020/0112',
-    hari: ['Senin - Kamis'],
-    jam: '09:00 - 14:00 WIB',
-    durasi: 'Durasi: 5 Jam (Sesi Siang)',
-    kuotaTerpakai: 21,
-    kuotaMaksimal: 25,
-    status: 'Aktif',
-    keteranganStatus: ''
-  },
-  {
-    id: 'doc-003',
-    initial: 'RP',
-    nama: 'drg. Rina Permata, Sp.Ort',
-    spesialis: 'Poli Gigi & Ortodonti',
-    sip: 'SIP: 446/SIP.G/2019/0882',
-    hari: ['Selasa', 'Kamis', 'Sabtu'],
-    jam: '13:00 - 17:00 WIB',
-    durasi: 'Durasi: 4 Jam (Sesi Sore)',
-    kuotaTerpakai: 18,
-    kuotaMaksimal: 18,
-    status: 'Aktif',
-    keteranganStatus: ''
-  },
-  {
-    id: 'doc-004',
-    initial: 'FM',
-    nama: 'dr. Farhan Malik, Sp.JP',
-    spesialis: 'Poli Jantung & Pembuluh',
-    sip: 'SIP: 446/SIP.D/2018/0023',
-    hari: ['Senin', 'Rabu'],
-    jam: '15:00 - 19:00 WIB',
-    durasi: 'Durasi: 4 Jam (Sesi Malam)',
-    kuotaTerpakai: 12,
-    kuotaMaksimal: 20,
-    status: 'Aktif',
-    keteranganStatus: ''
-  },
-  {
-    id: 'doc-005',
-    initial: 'AP',
-    nama: 'dr. Anisa Putri, Sp.M',
-    spesialis: 'Poli Spesialis Mata',
-    sip: 'SIP: 446/SIP.D/2022/0315',
-    hari: ['Senin - Jumat'],
-    jam: '08:30 - 12:30 WIB',
-    durasi: 'Konferensi PERDAMI',
-    kuotaTerpakai: 0,
-    kuotaMaksimal: 22,
-    status: 'Cuti Resmi',
-    keteranganStatus: 'Pendaftaran ditutup otomatis'
-  },
-  {
-    id: 'doc-006',
-    initial: 'BS',
-    nama: 'dr. Budi Santoso, Sp.THT-KL',
-    spesialis: 'Poli THT Bedah Kepala Leher',
-    sip: 'SIP: 446/SIP.D/2017/0402',
-    hari: ['Rabu', 'Jumat', 'Sabtu'],
-    jam: '10:00 - 15:00 WIB',
-    durasi: 'Durasi: 5 Jam (Sesi Siang)',
-    kuotaTerpakai: 15,
-    kuotaMaksimal: 25,
-    status: 'Aktif',
-    keteranganStatus: ''
-  },
-  {
-    id: 'doc-007',
-    initial: 'NH',
-    nama: 'dr. Nurul Hidayati, Sp.OG',
-    spesialis: 'Poli Kandungan & Kebidanan',
-    sip: 'SIP: 446/SIP.D/2019/0122',
-    hari: ['Selasa', 'Kamis'],
-    jam: '08:30 - 12:30 WIB',
-    durasi: 'Durasi: 4 Jam (Sesi Pagi)',
-    kuotaTerpakai: 25,
-    kuotaMaksimal: 30,
-    status: 'Aktif',
-    keteranganStatus: ''
-  },
-  {
-    id: 'doc-008',
-    initial: 'DS',
-    nama: 'dr. Dimas Setiawan, Sp.S',
-    spesialis: 'Poli Saraf & Neurologi',
-    sip: 'SIP: 446/SIP.D/2020/0553',
-    hari: ['Senin', 'Kamis'],
-    jam: '14:00 - 18:00 WIB',
-    durasi: 'Durasi: 4 Jam (Sesi Sore)',
-    kuotaTerpakai: 25,
-    kuotaMaksimal: 30,
-    status: 'Aktif',
-    keteranganStatus: ''
+// Data Master & Jadwal dari API
+const poliList = ref([])
+const doctorMasterList = ref([])
+const doctorSchedules = ref([])
+const isLoadingSchedules = ref(false)
+const isSavingQuota = ref(false)
+const isSubmittingNew = ref(false)
+const isDeletingSchedule = ref(false)
+const isLoggingOut = ref(false)
+
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
   }
-])
+  return data?.message || fallback
+}
+
+// Helper format inisial nama dokter
+const getDoctorInitials = (name) => {
+  if (!name) return 'DR'
+  const cleaned = String(name).replace(/drg\.|dr\./gi, '').trim()
+  const parts = cleaned.split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return 'DR'
+  return parts
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase()
+}
+
+// Helper hitung durasi jam praktik
+const formatDurationText = (jamMulai, jamSelesai) => {
+  if (!jamMulai || !jamSelesai) return 'Jadwal Poliklinik'
+  const [h1, m1] = String(jamMulai).split(':').map(Number)
+  const [h2, m2] = String(jamSelesai).split(':').map(Number)
+  const mins = h2 * 60 + m2 - (h1 * 60 + m1)
+  if (Number.isNaN(mins) || mins <= 0) return 'Jadwal Poliklinik'
+  const hours = Math.round((mins / 60) * 10) / 10
+  return `Durasi: ${hours} Jam`
+}
+
+// Helper mapping status backend ke label UI
+const mapJadwalStatusLabel = (status) => {
+  if (status === 'cuti') return 'Cuti Resmi'
+  if (status === 'tutup') return 'Tutup'
+  return 'Aktif'
+}
+
+// Muat profil admin, poliklinik, dokter, jadwal, dan antrean hari ini
+const fetchSchedules = async () => {
+  isLoadingSchedules.value = true
+  try {
+    const [meRes, poliRes, dokterRes, jadwalRes, antreanRes] = await Promise.all([
+      api.get('/me').catch(() => null),
+      api.get('/polis').catch(() => null),
+      api.get('/booking/dokter').catch(() => null),
+      api.get('/admin/jadwal'),
+      api.get('/loket/antrean-hari-ini').catch(() => null),
+    ])
+
+    const me = meRes?.data?.data
+    if (me) {
+      adminUser.value = {
+        ...adminUser.value,
+        nama: me.user_nama || 'Admin Loket',
+        role: me.profile?.jabatan || 'Admin Loket',
+      }
+    }
+
+    const rawPolis = Array.isArray(poliRes?.data?.data) ? poliRes.data.data : []
+    poliList.value = rawPolis.map((p) => ({
+      id: p.poli_id,
+      nama: p.poli_nama,
+    }))
+    if (poliList.value.length > 0 && !newSchedule.value.spesialis) {
+      newSchedule.value.spesialis = poliList.value[0].nama
+    }
+
+    const rawDokters = Array.isArray(dokterRes?.data?.data) ? dokterRes.data.data : []
+    doctorMasterList.value = rawDokters.map((d) => ({
+      id: d.dokter_user_id,
+      nama: d.nama || '-',
+      sip: d.sip || '-',
+      spesialisasi: d.spesialisasi || '-',
+      poliId: d.poli?.poli_id ?? null,
+      poliNama: d.poli?.poli_nama || '-',
+    }))
+
+    const dokterMap = new Map(doctorMasterList.value.map((d) => [String(d.id), d]))
+
+    // Hitung jumlah antrean terpakai hari ini per nama dokter (status aktif/selesai)
+    const todayAntreans = Array.isArray(antreanRes?.data?.data?.antrean)
+      ? antreanRes.data.data.antrean
+      : []
+    const usedByDoctorName = {}
+    const countedStatuses = ['menunggu_checkin', 'menunggu', 'dipanggil', 'sedang_diperiksa', 'selesai']
+    for (const a of todayAntreans) {
+      if (!countedStatuses.includes(a.antrean_status)) continue
+      const docName = a.dokter?.nama
+      if (docName) {
+        usedByDoctorName[docName] = (usedByDoctorName[docName] || 0) + 1
+      }
+    }
+
+    const todayJsDay = new Date().getDay()
+    const todayHariAngka = todayJsDay === 0 ? 7 : todayJsDay
+
+    const rawJadwals = Array.isArray(jadwalRes.data?.data?.jadwal)
+      ? jadwalRes.data.data.jadwal
+      : []
+
+    doctorSchedules.value = rawJadwals.map((j) => {
+      const docId = j.dokter?.dokter_user_id || ''
+      const masterDoc = dokterMap.get(String(docId))
+      const docName = j.dokter?.nama || masterDoc?.nama || '-'
+      const statusLabel = mapJadwalStatusLabel(j.status)
+      const jamStart = j.jam_mulai ? String(j.jam_mulai).slice(0, 5) : '-'
+      const jamEnd = j.jam_selesai ? String(j.jam_selesai).slice(0, 5) : '-'
+      const isTodaySchedule = Number(j.hari_angka) === todayHariAngka
+      const kuotaTerpakai = j.status === 'aktif' && isTodaySchedule ? (usedByDoctorName[docName] || 0) : 0
+
+      return {
+        id: j.jadwal_id,
+        jadwalId: j.jadwal_id,
+        dokterUserId: docId,
+        initial: getDoctorInitials(docName),
+        nama: docName,
+        spesialis: j.dokter?.poli || j.dokter?.spesialisasi || masterDoc?.poliNama || '-',
+        sip: masterDoc?.sip ? `SIP: ${masterDoc.sip}` : `ID: ${docId}`,
+        hari: [j.hari_nama || `Hari ${j.hari_angka}`],
+        hariAngka: j.hari_angka,
+        jam: `${jamStart} - ${jamEnd} WIB`,
+        jamMulaiRaw: jamStart,
+        jamSelesaiRaw: jamEnd,
+        durasi: j.status !== 'aktif' ? 'Jadwal Nonaktif' : formatDurationText(j.jam_mulai, j.jam_selesai),
+        kuotaTerpakai,
+        kuotaMaksimal: Number(j.kuota || 0),
+        rawStatus: j.status,
+        status: statusLabel,
+        keteranganStatus: j.status !== 'aktif' ? 'Pendaftaran ditutup otomatis' : '',
+      }
+    })
+  } catch (err) {
+    triggerToast('Gagal Memuat Jadwal', extractApiError(err, 'Tidak dapat memuat jadwal dan kuota dokter dari server.'), 'Error', 'warning')
+  } finally {
+    isLoadingSchedules.value = false
+  }
+}
+
+onMounted(() => {
+  fetchSchedules()
+})
 
 // Statistik Kartu
 const totalDokter = computed(() => doctorSchedules.value.length)
@@ -153,10 +204,12 @@ const persentaseUtilisasi = computed(() => {
 // Filter Data
 const filteredList = computed(() => {
   return doctorSchedules.value.filter(item => {
+    const q = searchQuery.value.toLowerCase()
     const matchSearch =
-      item.nama.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
-      item.spesialis.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
-      item.sip.toLowerCase().includes(searchQuery.value.toLowerCase())
+      item.nama.toLowerCase().includes(q) ||
+      item.spesialis.toLowerCase().includes(q) ||
+      item.sip.toLowerCase().includes(q) ||
+      item.hari.some((h) => h.toLowerCase().includes(q))
 
     const matchPoli = selectedPoliFilter.value === 'Semua' || item.spesialis.includes(selectedPoliFilter.value)
     const matchStatus = selectedStatusFilter.value === 'Semua' || item.status === selectedStatusFilter.value
@@ -182,7 +235,7 @@ const tempCutiNote = ref('')
 const openQuotaModal = (doc) => {
   selectedDoctor.value = doc
   tempQuota.value = doc.kuotaMaksimal
-  tempStatus.value = doc.status
+  tempStatus.value = doc.status === 'Aktif' ? 'Aktif' : 'Cuti Resmi'
   tempCutiNote.value = doc.keteranganStatus || ''
   showQuotaModal.value = true
 }
@@ -207,74 +260,112 @@ const triggerToast = (title, message, tag = 'Notifikasi', type = 'success') => {
   }, 3500)
 }
 
-const saveQuotaModal = () => {
-  if (!selectedDoctor.value) return
-  const doctorName = selectedDoctor.value.nama
-  selectedDoctor.value.kuotaMaksimal = Number(tempQuota.value)
-  selectedDoctor.value.status = tempStatus.value
-  selectedDoctor.value.keteranganStatus = tempStatus.value === 'Cuti Resmi' ? (tempCutiNote.value || 'Pendaftaran ditutup sementara') : ''
-  showQuotaModal.value = false
-  triggerToast(
-    'Perubahan Jadwal & Kuota Disimpan!',
-    `Berhasil menyimpan perubahan mengatur jadwal kuota dokter (${doctorName}).`,
-    'Perubahan Disimpan'
-  )
+// Simpan Perubahan Kuota & Status Cuti -> PUT /admin/jadwal/{id}
+const saveQuotaModal = async () => {
+  if (!selectedDoctor.value || isSavingQuota.value) return
+  const doc = selectedDoctor.value
+  const backendStatus = tempStatus.value === 'Cuti Resmi' ? 'cuti' : 'aktif'
+
+  isSavingQuota.value = true
+  try {
+    const res = await api.put(`/admin/jadwal/${doc.jadwalId}`, {
+      kuota: Number(tempQuota.value),
+      status: backendStatus,
+    })
+
+    showQuotaModal.value = false
+    await fetchSchedules()
+    triggerToast(
+      'Perubahan Jadwal & Kuota Disimpan!',
+      res.data?.message || `Berhasil memperbarui jadwal & kuota dokter (${doc.nama}).`,
+      'Perubahan Disimpan'
+    )
+  } catch (err) {
+    triggerToast(
+      'Gagal Menyimpan Perubahan',
+      extractApiError(err, 'Tidak dapat memperbarui jadwal & kuota dokter.'),
+      'Error',
+      'warning'
+    )
+  } finally {
+    isSavingQuota.value = false
+  }
 }
 
 // Modal Tambah Jadwal Baru
 const showAddModal = ref(false)
 const newSchedule = ref({
   nama: '',
-  spesialis: 'Poli Umum',
+  spesialis: '',
   sip: '',
-  hari: ['Senin', 'Rabu', 'Jumat'],
+  hari: ['Senin'],
   jamMulai: '08:00',
   jamSelesai: '13:00',
   sesi: 'Pagi',
   kuotaMaksimal: 30
 })
 
-const submitNewSchedule = () => {
-  if (!newSchedule.value.nama) {
-    triggerToast('Nama Belum Diisi', 'Harap masukkan nama dokter terlebih dahulu!', 'Peringatan', 'warning')
+// Tambah Jadwal Baru -> POST /admin/jadwal
+const submitNewSchedule = async () => {
+  if (isSubmittingNew.value) return
+
+  if (!newSchedule.value.nama.trim()) {
+    triggerToast('Nama Belum Diisi', 'Harap pilih atau masukkan nama dokter terlebih dahulu!', 'Peringatan', 'warning')
     return
   }
 
-  const doctorName = newSchedule.value.nama
-  const initials = doctorName
-    .replace('dr.', '')
-    .replace('drg.', '')
-    .trim()
-    .split(' ')
-    .map(w => w[0])
-    .join('')
-    .substring(0, 2)
-    .toUpperCase()
+  // Cocokkan nama dokter dengan daftar dokter dari GET /booking/dokter untuk mendapatkan dokter_user_id
+  const inputName = newSchedule.value.nama.trim().toLowerCase()
+  const matchedDoc =
+    doctorMasterList.value.find((d) => d.nama.toLowerCase() === inputName) ||
+    doctorMasterList.value.find((d) => d.nama.toLowerCase().includes(inputName))
 
-  doctorSchedules.value.unshift({
-    id: `doc-${Date.now()}`,
-    initial: initials || 'DR',
-    nama: doctorName,
-    spesialis: newSchedule.value.spesialis,
-    sip: newSchedule.value.sip || `SIP: 446/SIP.D/${new Date().getFullYear()}/0${Math.floor(100 + Math.random() * 900)}`,
-    hari: newSchedule.value.hari,
-    jam: `${newSchedule.value.jamMulai} - ${newSchedule.value.jamSelesai} WIB`,
-    durasi: `Durasi Sesi ${newSchedule.value.sesi}`,
-    kuotaTerpakai: 0,
-    kuotaMaksimal: Number(newSchedule.value.kuotaMaksimal),
-    status: 'Aktif',
-    keteranganStatus: ''
-  })
+  if (!matchedDoc) {
+    triggerToast(
+      'Dokter Tidak Ditemukan',
+      'Nama dokter harus sesuai dengan akun dokter yang terdaftar di sistem agar memiliki dokter_user_id yang valid.',
+      'Validasi Dokter',
+      'warning'
+    )
+    return
+  }
 
-  showAddModal.value = false
-  triggerToast(
-    'Jadwal Dokter Berhasil Ditambahkan!',
-    `Berhasil menambahkan jadwal dokter (${doctorName}) di halaman jadwal dan kuota dokter.`,
-    'Jadwal Ditambahkan'
-  )
+  const todayJsDay = new Date().getDay()
+  const defaultHari = todayJsDay === 0 ? 7 : todayJsDay
+
+  isSubmittingNew.value = true
+  try {
+    const res = await api.post('/admin/jadwal', {
+      dokter_user_id: matchedDoc.id,
+      hari: defaultHari,
+      jam_mulai: newSchedule.value.jamMulai,
+      jam_selesai: newSchedule.value.jamSelesai,
+      kuota: Number(newSchedule.value.kuotaMaksimal),
+      status: 'aktif',
+    })
+
+    showAddModal.value = false
+    newSchedule.value.nama = ''
+    newSchedule.value.sip = ''
+    await fetchSchedules()
+    triggerToast(
+      'Jadwal Dokter Berhasil Ditambahkan!',
+      res.data?.message || `Berhasil menambahkan jadwal dokter (${matchedDoc.nama}).`,
+      'Jadwal Ditambahkan'
+    )
+  } catch (err) {
+    triggerToast(
+      'Gagal Menambah Jadwal',
+      extractApiError(err, 'Tidak dapat menambahkan jadwal praktik dokter.'),
+      'Error',
+      'warning'
+    )
+  } finally {
+    isSubmittingNew.value = false
+  }
 }
 
-// State Pop Up Konfirmasi Hapus Jadwal Dokter (Pilihan Yakin atau Tidak)
+// State Pop Up Konfirmasi Hapus Jadwal Dokter
 const showDeleteConfirmModal = ref(false)
 const scheduleToDelete = ref(null)
 
@@ -288,46 +379,71 @@ const cancelDeleteSchedule = () => {
   scheduleToDelete.value = null
 }
 
-const confirmDeleteSchedule = () => {
-  if (!scheduleToDelete.value) return
+// Hapus Jadwal -> DELETE /admin/jadwal/{id}
+const confirmDeleteSchedule = async () => {
+  if (!scheduleToDelete.value || isDeletingSchedule.value) return
   const doc = scheduleToDelete.value
-  const idx = doctorSchedules.value.findIndex(d => d.id === doc.id)
-  if (idx !== -1) {
-    const removedName = doc.nama
-    doctorSchedules.value.splice(idx, 1)
+  isDeletingSchedule.value = true
+
+  try {
+    const res = await api.delete(`/admin/jadwal/${doc.jadwalId}`)
+    showDeleteConfirmModal.value = false
+    scheduleToDelete.value = null
+    await fetchSchedules()
     triggerToast(
       'Jadwal Dokter Dihapus!',
-      `Berhasil menghapus jadwal dokter (${removedName}) dari data.`,
+      res.data?.message || `Berhasil menghapus jadwal dokter (${doc.nama}).`,
       'Jadwal Dihapus',
       'warning'
     )
-  }
-  showDeleteConfirmModal.value = false
-  scheduleToDelete.value = null
-}
-
-// Refresh Live
-const isRefreshing = ref(false)
-const refreshLive = () => {
-  isRefreshing.value = true
-  setTimeout(() => {
-    isRefreshing.value = false
+  } catch (err) {
+    showDeleteConfirmModal.value = false
+    scheduleToDelete.value = null
     triggerToast(
-      'Sinkronisasi Kuota Berhasil!',
-      'Berhasil sinkronisasi kuota dokter secara real-time ke Quota Engine.',
-      'Sinkronisasi Kuota'
+      'Gagal Menghapus Jadwal',
+      extractApiError(err, 'Jadwal tidak dapat dihapus karena masih memiliki antrean aktif.'),
+      'Error',
+      'warning'
     )
-  }, 600)
+  } finally {
+    isDeletingSchedule.value = false
+  }
 }
 
-// Logout Admin
+// Refresh Live dari Server
+const isRefreshing = ref(false)
+const refreshLive = async () => {
+  if (isRefreshing.value) return
+  isRefreshing.value = true
+  await fetchSchedules()
+  isRefreshing.value = false
+  triggerToast(
+    'Sinkronisasi Kuota Berhasil!',
+    'Data jadwal dan kuota dokter berhasil diperbarui dari server.',
+    'Sinkronisasi Kuota'
+  )
+}
+
+// Logout Admin -> POST /logout
 const handleLogout = () => {
   showLogoutModal.value = true
 }
 
-const confirmLogout = () => {
-  showLogoutModal.value = false
-  router.push('/login')
+const confirmLogout = async () => {
+  if (isLoggingOut.value) return
+  isLoggingOut.value = true
+  try {
+    await api.post('/logout')
+  } catch (e) {
+    // Tetap bersihkan sesi lokal
+  } finally {
+    isLoggingOut.value = false
+    showLogoutModal.value = false
+    localStorage.removeItem('token')
+    localStorage.removeItem('role')
+    localStorage.removeItem('kliniku_active_user')
+    router.push('/login')
+  }
 }
 </script>
 
@@ -647,12 +763,7 @@ const confirmLogout = () => {
                     class="w-full appearance-none bg-[#FFF7FA] border border-[#F2CEDD] rounded-[10px] pl-3 pr-8 py-1.5 text-[12px] text-[#1F1A1D] outline-none cursor-pointer"
                   >
                     <option value="Semua">Semua Poliklinik</option>
-                    <option value="Penyakit Dalam">Penyakit Dalam</option>
-                    <option value="Anak">Anak (Pediatri)</option>
-                    <option value="Gigi">Gigi &amp; Ortodonti</option>
-                    <option value="Jantung">Jantung &amp; Pembuluh</option>
-                    <option value="Mata">Spesialis Mata</option>
-                    <option value="THT">THT</option>
+                    <option v-for="p in poliList" :key="p.id" :value="p.nama">{{ p.nama }}</option>
                   </select>
                   <div class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center text-[#6D314F]">
                     <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -810,13 +921,13 @@ const confirmLogout = () => {
                       <span>Aktif</span>
                     </span>
 
-                    <!-- Status Cuti Resmi -->
+                    <!-- Status Cuti Resmi / Tutup -->
                     <span
-                      v-else-if="row.status === 'Cuti Resmi'"
+                      v-else
                       class="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#BE123C] bg-[#FFF0F5] border border-[#FBCFE8] px-2.5 py-1 rounded-full"
                     >
                       <span class="w-1.5 h-1.5 rounded-full bg-[#BE123C]"></span>
-                      <span>Cuti Resmi</span>
+                      <span>{{ row.status }}</span>
                     </span>
                   </td>
 
@@ -981,9 +1092,10 @@ const confirmLogout = () => {
           <button
             type="button"
             @click="saveQuotaModal"
-            class="px-4 py-2 rounded-[10px] text-[12.5px] font-bold bg-[#6D314F] text-white hover:bg-[#55233C] border-0 cursor-pointer shadow-xs"
+            :disabled="isSavingQuota"
+            class="px-4 py-2 rounded-[10px] text-[12.5px] font-bold bg-[#6D314F] text-white hover:bg-[#55233C] border-0 cursor-pointer shadow-xs disabled:opacity-70 disabled:cursor-not-allowed"
           >
-            Simpan Perubahan
+            {{ isSavingQuota ? 'Menyimpan...' : 'Simpan Perubahan' }}
           </button>
         </div>
       </div>
@@ -1016,11 +1128,15 @@ const confirmLogout = () => {
             <label class="font-bold text-[#1F1A1D] block mb-1">Nama Lengkap &amp; Gelar Dokter *</label>
             <input
               type="text"
+              list="dokter-master-options"
               v-model="newSchedule.nama"
-              placeholder="Contoh: dr. Amanda Kusuma, Sp.A"
+              placeholder="Pilih atau ketik nama dokter terdaftar"
               required
               class="w-full bg-[#FFF7FA] border border-[#F2CEDD] rounded-[10px] px-3.5 py-2 text-[13px] outline-none"
             />
+            <datalist id="dokter-master-options">
+              <option v-for="d in doctorMasterList" :key="d.id" :value="d.nama">{{ d.poliNama }}</option>
+            </datalist>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
@@ -1031,13 +1147,7 @@ const confirmLogout = () => {
                   v-model="newSchedule.spesialis"
                   class="w-full appearance-none bg-[#FFF7FA] border border-[#F2CEDD] rounded-[10px] pl-3 pr-9 py-2 text-[13px] outline-none cursor-pointer"
                 >
-                  <option value="Poli Penyakit Dalam">Poli Penyakit Dalam</option>
-                  <option value="Poli Anak (Pediatri)">Poli Anak (Pediatri)</option>
-                  <option value="Poli Gigi & Ortodonti">Poli Gigi & Ortodonti</option>
-                  <option value="Poli Jantung & Pembuluh">Poli Jantung & Pembuluh</option>
-                  <option value="Poli Spesialis Mata">Poli Spesialis Mata</option>
-                  <option value="Poli THT Bedah Kepala Leher">Poli THT Bedah Kepala Leher</option>
-                  <option value="Poli Umum">Poli Umum</option>
+                  <option v-for="p in poliList" :key="p.id" :value="p.nama">{{ p.nama }}</option>
                 </select>
                 <div class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 flex items-center text-[#6D314F]">
                   <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1117,9 +1227,10 @@ const confirmLogout = () => {
             </button>
             <button
               type="submit"
-              class="px-5 py-2 rounded-[10px] text-[12.5px] font-bold bg-[#6D314F] text-white hover:bg-[#55233C] border-0 cursor-pointer shadow-xs"
+              :disabled="isSubmittingNew"
+              class="px-5 py-2 rounded-[10px] text-[12.5px] font-bold bg-[#6D314F] text-white hover:bg-[#55233C] border-0 cursor-pointer shadow-xs disabled:opacity-70 disabled:cursor-not-allowed"
             >
-              Simpan Jadwal Baru
+              {{ isSubmittingNew ? 'Menyimpan...' : 'Simpan Jadwal Baru' }}
             </button>
           </div>
         </form>

@@ -1,6 +1,7 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
+import api from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
@@ -8,321 +9,168 @@ const router = useRouter()
 const showLogoutModal = ref(false)
 const logoLoadError = ref(false)
 
+// Helper tanggal hari ini YYYY-MM-DD (waktu lokal)
+const getTodayDateStr = () => {
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+const formatTodayIndo = () => {
+  return new Date().toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+}
+
 // Data Admin Aktif
 const adminUser = ref({
-  nama: 'Siti Rahmawati',
+  nama: 'Admin Loket',
   role: 'Loket Pelayanan & Kasir',
   statusLoket: 'Online',
-  tanggalHariIni: 'Kamis, 24 Oktober 2024'
+  tanggalHariIni: formatTodayIndo()
 })
 
 // Filter Form State
-const filterTanggal = ref('2024-10-24')
+const filterTanggal = ref(getTodayDateStr())
 const filterPoli = ref('Semua')
 const filterStatus = ref('Semua')
 const searchQuery = ref('')
 const currentPage = ref(1)
 const itemsPerPage = 10
 
-// Master Data Kunjungan Pasien (48 Record)
-const allVisits = ref([
-  {
-    id: 'vis-001',
-    no: 1,
-    waktu: '08:15',
-    noAntrean: 'A-001',
-    nama: 'Siti Rahmawati',
-    nik: '3175084920190001',
-    usia: '38 Thn (P)',
-    poli: 'Poli Penyakit Dalam',
-    dokter: 'dr. Sarah Amanda, Sp.PD',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-002',
-    no: 2,
-    waktu: '08:30',
-    noAntrean: 'A-002',
-    nama: 'Hendro Wijaya',
-    nik: '3172081987030004',
-    usia: '45 Thn (L)',
-    poli: 'Poli Umum',
-    dokter: 'dr. Hendra Wijaya',
-    pendaftaran: 'Walk-in Loket',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-003',
-    no: 3,
-    waktu: '09:00',
-    noAntrean: 'B-004',
-    nama: 'Kayla Nadira',
-    nik: '3174092215080002',
-    usia: '7 Thn (P)',
-    poli: 'Poli Spesialis Anak',
-    dokter: 'dr. Hendra Wijaya, Sp.A',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-004',
-    no: 4,
-    waktu: '09:15',
-    noAntrean: 'A-005',
-    nama: 'Bambang Sutrisno',
-    nik: '3174021204620003',
-    usia: '62 Thn (L)',
-    poli: 'Poli Jantung & Pembuluh',
-    dokter: 'dr. Faisal Ridwan, Sp.JP',
-    pendaftaran: 'Walk-in Loket',
-    status: 'Sedang Menunggu'
-  },
-  {
-    id: 'vis-005',
-    no: 5,
-    waktu: '09:40',
-    noAntrean: 'C-008',
-    nama: 'Kartini Siregar',
-    nik: '3275034801750005',
-    usia: '49 Thn (P)',
-    poli: 'Poli Gigi & Mulut',
-    dokter: 'drg. Rina Permata, Sp.Ort',
-    pendaftaran: 'Online Booking',
-    status: 'Batal / Dilewati'
-  },
-  {
-    id: 'vis-006',
-    no: 6,
-    waktu: '10:05',
-    noAntrean: 'A-011',
-    nama: 'Dimas Anggara',
-    nik: '3175021992040008',
-    usia: '32 Thn (L)',
-    poli: 'Poli Mata',
-    dokter: 'dr. Maya Lestari, Sp.M',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-007',
-    no: 7,
-    waktu: '10:20',
-    noAntrean: 'B-012',
-    nama: 'Nurhasanah Lubis',
-    nik: '1271045903820002',
-    usia: '42 Thn (P)',
-    poli: 'Poli Umum',
-    dokter: 'dr. Hendra Wijaya',
-    pendaftaran: 'Walk-in Loket',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-008',
-    no: 8,
-    waktu: '10:45',
-    noAntrean: 'A-015',
-    nama: 'Wahyu Kusuma',
-    nik: '3173081109950007',
-    usia: '29 Thn (L)',
-    poli: 'Poli Penyakit Dalam',
-    dokter: 'dr. Sarah Amanda, Sp.PD',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-009',
-    no: 9,
-    waktu: '11:10',
-    noAntrean: 'A-018',
-    nama: 'Bagas Saputra',
-    nik: '3171091512190001',
-    usia: '5 Thn (L)',
-    poli: 'Poli Spesialis Anak',
-    dokter: 'dr. Hendra Wijaya, Sp.A',
-    pendaftaran: 'Walk-in Loket',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-010',
-    no: 10,
-    waktu: '11:30',
-    noAntrean: 'A-019',
-    nama: 'Dewita Sari',
-    nik: '3175047802890006',
-    usia: '35 Thn (P)',
-    poli: 'Poli Gigi & Mulut',
-    dokter: 'drg. Rina Permata, Sp.Ort',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  // Data Halaman 2 - 5 untuk menggenapi 48 total kunjungan
-  {
-    id: 'vis-011',
-    no: 11,
-    waktu: '11:45',
-    noAntrean: 'A-020',
-    nama: 'Budi Santoso',
-    nik: '3171012304770002',
-    usia: '47 Thn (L)',
-    poli: 'Poli Umum',
-    dokter: 'dr. Hendra Wijaya',
-    pendaftaran: 'Walk-in Loket',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-012',
-    no: 12,
-    waktu: '12:00',
-    noAntrean: 'A-021',
-    nama: 'Marlina Siregar',
-    nik: '3174095408780002',
-    usia: '46 Thn (P)',
-    poli: 'Poli Jantung & Pembuluh',
-    dokter: 'dr. Faisal Ridwan, Sp.JP',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-013',
-    no: 13,
-    waktu: '12:15',
-    noAntrean: 'B-022',
-    nama: 'Rizky Pratama',
-    nik: '3175021104190006',
-    usia: '5 Thn (L)',
-    poli: 'Poli Spesialis Anak',
-    dokter: 'dr. Hendra Wijaya, Sp.A',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-014',
-    no: 14,
-    waktu: '12:30',
-    noAntrean: 'A-023',
-    nama: 'Clarissa Putri',
-    nik: '3175085409890002',
-    usia: '25 Thn (P)',
-    poli: 'Poli Umum',
-    dokter: 'dr. Sarah Amanda, Sp.PD',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-015',
-    no: 15,
-    waktu: '12:45',
-    noAntrean: 'C-024',
-    nama: 'Joko Supriyanto',
-    nik: '3175031907720003',
-    usia: '52 Thn (L)',
-    poli: 'Poli Gigi & Mulut',
-    dokter: 'drg. Rina Permata, Sp.Ort',
-    pendaftaran: 'Walk-in Loket',
-    status: 'Batal / Dilewati'
-  },
-  {
-    id: 'vis-016',
-    no: 16,
-    waktu: '13:00',
-    noAntrean: 'A-025',
-    nama: 'Dewi Sartika',
-    nik: '3173024509890007',
-    usia: '35 Thn (P)',
-    poli: 'Poli Penyakit Dalam',
-    dokter: 'dr. Sarah Amanda, Sp.PD',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-017',
-    no: 17,
-    waktu: '13:15',
-    noAntrean: 'A-026',
-    nama: 'Gunawan Wibisono',
-    nik: '3171051203650001',
-    usia: '59 Thn (L)',
-    poli: 'Poli Mata',
-    dokter: 'dr. Maya Lestari, Sp.M',
-    pendaftaran: 'Walk-in Loket',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-018',
-    no: 18,
-    waktu: '13:30',
-    noAntrean: 'B-027',
-    nama: 'Cika Ramadhani',
-    nik: '3175025501170002',
-    usia: '7 Thn (P)',
-    poli: 'Poli Spesialis Anak',
-    dokter: 'dr. Hendra Wijaya, Sp.A',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-019',
-    no: 19,
-    waktu: '13:45',
-    noAntrean: 'A-028',
-    nama: 'Putri Melati',
-    nik: '3172046811980005',
-    usia: '26 Thn (P)',
-    poli: 'Poli Umum',
-    dokter: 'dr. Hendra Wijaya',
-    pendaftaran: 'Walk-in Loket',
-    status: 'Selesai'
-  },
-  {
-    id: 'vis-020',
-    no: 20,
-    waktu: '14:00',
-    noAntrean: 'A-029',
-    nama: 'Ahmad Fauzi',
-    nik: '3171092301850004',
-    usia: '39 Thn (L)',
-    poli: 'Poli Umum',
-    dokter: 'dr. Hendra Wijaya',
-    pendaftaran: 'Online Booking',
-    status: 'Selesai'
-  }
-])
+// Master Data dari API
+const poliList = ref([])
+const allVisits = ref([])
+const isLoadingReport = ref(false)
+const isExportingCsv = ref(false)
+const isLoggingOut = ref(false)
 
-// Tambahkan sisa data hingga 48
-for (let i = 21; i <= 48; i++) {
-  allVisits.value.push({
-    id: `vis-0${i}`,
-    no: i,
-    waktu: `14:${String((i * 3) % 60).padStart(2, '0')}`,
-    noAntrean: `A-0${i}`,
-    nama: `Pasien Rekam Medis ${i}`,
-    nik: `317508${Math.floor(1000000000 + i * 111111)}`,
-    usia: `${20 + (i % 45)} Thn (${i % 2 === 0 ? 'L' : 'P'})`,
-    poli: i % 4 === 0 ? 'Poli Gigi & Mulut' : (i % 3 === 0 ? 'Poli Spesialis Anak' : 'Poli Umum'),
-    dokter: i % 2 === 0 ? 'dr. Hendra Wijaya' : 'dr. Sarah Amanda, Sp.PD',
-    pendaftaran: i % 2 === 0 ? 'Online Booking' : 'Walk-in Loket',
-    status: i === 23 || i === 35 ? 'Batal / Dilewati' : (i === 47 ? 'Sedang Menunggu' : 'Selesai')
-  })
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
 }
 
-// Filtered List
+// Mapping status backend ke kategori UI
+const mapVisitStatusLabel = (status) => {
+  if (status === 'selesai') return 'Selesai'
+  if (status === 'batal' || status === 'dilewati') return 'Batal / Dilewati'
+  return 'Sedang Menunggu'
+}
+
+// Muat profil admin & daftar poli
+const fetchMasterOptions = async () => {
+  try {
+    const [meRes, poliRes] = await Promise.all([
+      api.get('/me').catch(() => null),
+      api.get('/polis').catch(() => null),
+    ])
+
+    const me = meRes?.data?.data
+    if (me) {
+      adminUser.value = {
+        ...adminUser.value,
+        nama: me.user_nama || 'Admin Loket',
+        role: me.profile?.jabatan || 'Loket Pelayanan & Kasir',
+      }
+    }
+
+    const rawPolis = Array.isArray(poliRes?.data?.data) ? poliRes.data.data : []
+    poliList.value = rawPolis.map((p) => ({
+      id: p.poli_id,
+      nama: p.poli_nama,
+    }))
+  } catch (e) {
+    // ignore
+  }
+}
+
+// Muat rekap laporan kunjungan dari GET /admin/laporan-kunjungan
+const fetchReport = async (showSuccessToast = false) => {
+  isLoadingReport.value = true
+  try {
+    const params = {}
+    if (filterTanggal.value) {
+      params.tanggal_mulai = filterTanggal.value
+      params.tanggal_selesai = filterTanggal.value
+    }
+    if (filterPoli.value !== 'Semua') {
+      params.poli_id = filterPoli.value
+    }
+    if (filterStatus.value === 'Selesai') {
+      params.status = 'selesai'
+    }
+
+    const res = await api.get('/admin/laporan-kunjungan', { params })
+    const rows = Array.isArray(res.data?.data?.daftar_kunjungan)
+      ? res.data.data.daftar_kunjungan
+      : []
+
+    allVisits.value = rows.map((r, idx) => {
+      const waktuRaw = r.waktu_checkin || r.waktu_panggil || r.waktu_selesai || ''
+      return {
+        id: r.antrean_id,
+        no: idx + 1,
+        waktu: waktuRaw ? String(waktuRaw).slice(0, 5) : (r.tanggal || '-'),
+        noAntrean: r.nomor_antrean || '-',
+        nama: r.nama_pasien || 'Pasien Walk-in',
+        nik: r.norm || '-',
+        usia: r.tanggal || '-',
+        poli: r.poli || '-',
+        dokter: r.dokter || '-',
+        pendaftaran: r.jenis === 'walkin' ? 'Walk-in Loket' : 'Online Booking',
+        rawStatus: r.status,
+        status: mapVisitStatusLabel(r.status),
+      }
+    })
+
+    if (showSuccessToast) {
+      triggerToast(
+        'Laporan Diperbarui!',
+        `Menampilkan ${allVisits.value.length} data kunjungan untuk filter yang dipilih.`,
+        'Laporan Kunjungan'
+      )
+    }
+  } catch (err) {
+    allVisits.value = []
+    triggerToast(
+      'Gagal Memuat Laporan',
+      extractApiError(err, 'Tidak dapat mengambil data rekap laporan kunjungan dari server.'),
+      'Error',
+      'warning'
+    )
+  } finally {
+    isLoadingReport.value = false
+  }
+}
+
+onMounted(async () => {
+  await fetchMasterOptions()
+  await fetchReport(false)
+})
+
+// Filtered List (pencarian lokal & status terkelompok)
 const filteredVisits = computed(() => {
   return allVisits.value.filter(item => {
-    // Search query
+    const q = searchQuery.value.toLowerCase()
     const matchSearch =
-      item.nama.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
-      item.nik.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
-      item.noAntrean.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
-      item.poli.toLowerCase().includes(searchQuery.value.toLowerCase())
+      item.nama.toLowerCase().includes(q) ||
+      item.nik.toLowerCase().includes(q) ||
+      item.noAntrean.toLowerCase().includes(q) ||
+      item.poli.toLowerCase().includes(q)
 
-    // Filter Poli
-    const matchPoli = filterPoli.value === 'Semua' || item.poli.includes(filterPoli.value)
-
-    // Filter Status
     const matchStatus = filterStatus.value === 'Semua' || item.status === filterStatus.value
 
-    return matchSearch && matchPoli && matchStatus
+    return matchSearch && matchStatus
   })
 })
 
@@ -339,18 +187,19 @@ const paginatedVisits = computed(() => {
 })
 
 // Aksi Tampilkan Filter
-const applyFilter = () => {
+const applyFilter = async () => {
   currentPage.value = 1
-  alert(`Memuat laporan kunjungan tanggal ${filterTanggal.value} untuk ${filterPoli.value}... Data berhasil diperbarui!`)
+  await fetchReport(true)
 }
 
 // Reset Filter
-const resetFilter = () => {
-  filterTanggal.value = '2024-10-24'
+const resetFilter = async () => {
+  filterTanggal.value = getTodayDateStr()
   filterPoli.value = 'Semua'
   filterStatus.value = 'Semua'
   searchQuery.value = ''
   currentPage.value = 1
+  await fetchReport(false)
 }
 
 // State Toast Notifikasi
@@ -373,11 +222,11 @@ const triggerToast = (title, message, tag = 'Notifikasi', type = 'success') => {
   }, 3500)
 }
 
-// Aksi Unduh PDF Resmi
+// Aksi Unduh PDF Resmi (Cetak Browser)
 const unduhPdf = () => {
   triggerToast(
-    'Laporan PDF Berhasil Diunduh!',
-    'Berhasil mengunduh laporan kunjungan dalam bentuk format PDF resmi cetak.',
+    'Laporan PDF Siap Dicetak!',
+    'Membuka dialog cetak PDF laporan kunjungan.',
     'Unduh PDF'
   )
   setTimeout(() => {
@@ -385,45 +234,76 @@ const unduhPdf = () => {
   }, 400)
 }
 
-// Aksi Unduh Excel (.xlsx) / CSV
-const unduhExcel = () => {
-  const headers = ['No', 'Waktu', 'No Antrean', 'Nama Pasien', 'NIK', 'Usia', 'Poli', 'Dokter', 'Pendaftaran', 'Status']
-  const rows = filteredVisits.value.map(v => [
-    v.no,
-    v.waktu,
-    v.noAntrean,
-    `"${v.nama}"`,
-    `'${v.nik}'`,
-    `"${v.usia}"`,
-    `"${v.poli}"`,
-    `"${v.dokter}"`,
-    `"${v.pendaftaran}"`,
-    `"${v.status}"`
-  ])
+// Aksi Unduh Excel (.xlsx) / CSV dari Endpoint Backend GET /admin/laporan-kunjungan/export
+const unduhExcel = async () => {
+  if (isExportingCsv.value) return
+  isExportingCsv.value = true
 
-  const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-  const encodedUri = encodeURI(csvContent)
-  const link = document.createElement('a')
-  link.setAttribute('href', encodedUri)
-  link.setAttribute('download', `Laporan_Kunjungan_Kliniku_${filterTanggal.value}.csv`)
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  triggerToast(
-    'Laporan Excel Berhasil Diunduh!',
-    'Berhasil mengunduh laporan kunjungan dalam bentuk format file Excel (.csv).',
-    'Unduh Excel'
-  )
+  try {
+    const params = {}
+    if (filterTanggal.value) {
+      params.tanggal_mulai = filterTanggal.value
+      params.tanggal_selesai = filterTanggal.value
+    }
+    if (filterPoli.value !== 'Semua') {
+      params.poli_id = filterPoli.value
+    }
+    if (filterStatus.value === 'Selesai') {
+      params.status = 'selesai'
+    }
+
+    const res = await api.get('/admin/laporan-kunjungan/export', {
+      params,
+      responseType: 'blob',
+    })
+
+    const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', `rekap-kunjungan-kliniku-${filterTanggal.value || 'laporan'}.csv`)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    window.URL.revokeObjectURL(url)
+
+    triggerToast(
+      'Laporan CSV/Excel Berhasil Diunduh!',
+      'File rekap kunjungan resmi berhasil diunduh dari server.',
+      'Unduh Excel'
+    )
+  } catch (err) {
+    triggerToast(
+      'Gagal Mengunduh Laporan',
+      extractApiError(err, 'Tidak dapat mengekspor laporan kunjungan dari server.'),
+      'Error',
+      'warning'
+    )
+  } finally {
+    isExportingCsv.value = false
+  }
 }
 
-// Logout Admin
+// Logout Admin -> POST /logout
 const handleLogout = () => {
   showLogoutModal.value = true
 }
 
-const confirmLogout = () => {
-  showLogoutModal.value = false
-  router.push('/login')
+const confirmLogout = async () => {
+  if (isLoggingOut.value) return
+  isLoggingOut.value = true
+  try {
+    await api.post('/logout')
+  } catch (e) {
+    // Tetap bersihkan sesi lokal
+  } finally {
+    isLoggingOut.value = false
+    showLogoutModal.value = false
+    localStorage.removeItem('token')
+    localStorage.removeItem('role')
+    localStorage.removeItem('kliniku_active_user')
+    router.push('/login')
+  }
 }
 </script>
 
@@ -599,12 +479,7 @@ const confirmLogout = () => {
                   class="w-full appearance-none bg-white border border-[#F2CEDD] rounded-[12px] pl-3 pr-9 py-2 text-[12.5px] text-[#1F1A1D] outline-none shadow-2xs cursor-pointer"
                 >
                   <option value="Semua">Semua Poli (Semua Departemen)</option>
-                  <option value="Penyakit Dalam">Poli Penyakit Dalam</option>
-                  <option value="Umum">Poli Umum</option>
-                  <option value="Anak">Poli Spesialis Anak</option>
-                  <option value="Gigi">Poli Gigi &amp; Mulut</option>
-                  <option value="Jantung">Poli Jantung &amp; Pembuluh</option>
-                  <option value="Mata">Poli Mata</option>
+                  <option v-for="p in poliList" :key="p.id" :value="p.id">{{ p.nama }}</option>
                 </select>
                 <div class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 flex items-center text-[#6D314F]">
                   <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -640,12 +515,13 @@ const confirmLogout = () => {
               <button
                 type="button"
                 @click="applyFilter"
-                class="flex-1 bg-[#6D314F] hover:bg-[#55233C] text-white py-2 px-4 rounded-[12px] text-[12.5px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border-0 shadow-xs"
+                :disabled="isLoadingReport"
+                class="flex-1 bg-[#6D314F] hover:bg-[#55233C] text-white py-2 px-4 rounded-[12px] text-[12.5px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border-0 shadow-xs disabled:opacity-70 disabled:cursor-not-allowed"
               >
                 <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                   <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                 </svg>
-                <span>Tampilkan</span>
+                <span>{{ isLoadingReport ? 'Memuat...' : 'Tampilkan' }}</span>
               </button>
 
               <button
@@ -766,7 +642,8 @@ const confirmLogout = () => {
               <button
                 type="button"
                 @click="unduhExcel"
-                class="bg-[#6D314F] hover:bg-[#55233C] text-white px-3.5 py-1.5 rounded-[10px] text-[12px] font-bold flex items-center gap-1.5 cursor-pointer shadow-xs border-0 transition-colors"
+                :disabled="isExportingCsv"
+                class="bg-[#6D314F] hover:bg-[#55233C] text-white px-3.5 py-1.5 rounded-[10px] text-[12px] font-bold flex items-center gap-1.5 cursor-pointer shadow-xs border-0 transition-colors disabled:opacity-70 disabled:cursor-not-allowed"
               >
                 <svg class="w-3.5 h-3.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />

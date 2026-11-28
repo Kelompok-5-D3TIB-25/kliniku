@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import api from '@/services/api'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
 
@@ -8,125 +9,230 @@ const selectedRecord = ref(null)
 const isModalOpen = ref(false)
 const showDownloadToast = ref(false)
 const downloadToastMessage = ref('')
-
-// Data Riwayat Kunjungan Pasien
-const defaultVisits = [
-  {
-    id: 'vis-1',
-    tanggal: '24 Okt 2026, 09:30 WIB',
-    status: 'Selesai',
-    poli: 'Poli Penyakit Dalam',
-    dokter: 'dr. Sarah Amanda, Sp.PD',
-    diagnosa: 'Dispepsia Fungsional & Gastritis Akut',
-    noRm: 'RM-20261024-001',
-    keluhan: 'Nyeri ulu hati terasa perih dan kembung sejak 3 hari yang lalu, disertai mual dan rasa tidak nyaman setelah makan.',
-    tandaVital: {
-      tekananDarah: '120/80 mmHg',
-      nadi: '78 x/menit',
-      suhu: '36.6 °C',
-      beratBadan: '56 kg'
-    },
-    diagnosaDetail: [
-      { kode: 'K29.7', nama: 'Gastritis, unspecified (Maag akut)' },
-      { kode: 'K30', nama: 'Functional Dyspepsia' }
-    ],
-    tindakan: [
-      'Pemeriksaan fisik abdomen (palpasi nyeri tekan epigastrium)',
-      'Konsultasi dan edukasi diet lambung rendah asam'
-    ],
-    resepObat: [
-      { nama: 'Omeprazole 20 mg', aturan: '2 x 1 kapsul (30 menit sebelum makan)' },
-      { nama: 'Antasida Doen Suspensi', aturan: '3 x 1 sendok takar (1 jam sebelum makan)' },
-      { nama: 'Sucralfate Sirup 500mg/5ml', aturan: '3 x 1 sendok makan' }
-    ],
-    catatanDokter: 'Hindari makanan pedas, asam, kafein, dan santan. Makan teratur dengan porsi kecil tetapi sering. Kontrol ulang jika dalam 5 hari nyeri ulu hati tidak membaik.'
-  },
-  {
-    id: 'vis-2',
-    tanggal: '24 Okt 2026, 09:30 WIB',
-    status: 'Selesai',
-    poli: 'Poli Gigi & Mulut',
-    dokter: 'drg. Rina Permata, Sp.Ort',
-    diagnosa: 'Pulpitis Revisibel & Scaling Kalkulus',
-    noRm: 'RM-20261024-002',
-    keluhan: 'Gigi geraham kanan bawah terasa ngilu tajam saat minum air dingin dan gusi sering berdarah saat menyikat gigi.',
-    tandaVital: {
-      tekananDarah: '118/76 mmHg',
-      nadi: '74 x/menit',
-      suhu: '36.5 °C',
-      beratBadan: '56 kg'
-    },
-    diagnosaDetail: [
-      { kode: 'K04.0', nama: 'Reversible Pulpitis (Gigi 46)' },
-      { kode: 'K05.0', nama: 'Calculus Gingivitis Akut' }
-    ],
-    tindakan: [
-      'Pembersihan karang gigi (Scaling supra & subgingiva RA & RB)',
-      'Aplikasi topikal fluoride varnish desensitisasi',
-      'Penambalan sementara cavity protection (temporary filling)'
-    ],
-    resepObat: [
-      { nama: 'Asam Mefenamat 500 mg', aturan: '3 x 1 tablet sesudah makan (bila nyeri)' },
-      { nama: 'Chlorhexidine Gluconate 0.2% Obat Kumur', aturan: '2 x sehari sesudah sikat gigi pagi dan malam' }
-    ],
-    catatanDokter: 'Gunakan sikat gigi berbulu halus (soft). Hindari minuman dingin atau terlalu panas selama 48 jam. Jadwal kontrol penambalan permanen 1 minggu lagi.'
-  },
-  {
-    id: 'vis-3',
-    tanggal: '24 Okt 2026, 09:30 WIB',
-    status: 'Selesai',
-    poli: 'Poli Umum',
-    dokter: 'dr. Hendra Wijaya',
-    diagnosa: 'Faringitis Akut & Influenza',
-    noRm: 'RM-20261024-003',
-    keluhan: 'Tenggorokan sakit perih saat menelan, demam sumeng sejak 2 hari, hidung tersumbat, batuk kering, dan badan lemas.',
-    tandaVital: {
-      tekananDarah: '115/78 mmHg',
-      nadi: '82 x/menit',
-      suhu: '37.8 °C',
-      beratBadan: '56 kg'
-    },
-    diagnosaDetail: [
-      { kode: 'J02.9', nama: 'Acute pharyngitis, unspecified' },
-      { kode: 'J11.1', nama: 'Influenza with other respiratory manifestations' }
-    ],
-    tindakan: [
-      'Pemeriksaan fisik orofaring (tampak faring hiperemis)',
-      'Auskultasi paru (vesikuler normal tanpa ronki)',
-      'Edukasi istirahat, hidrasi air hangat, & isolasi mandiri ringan'
-    ],
-    resepObat: [
-      { nama: 'Paracetamol 500 mg', aturan: '3 x 1 tablet sesudah makan (bila demam/pusing)' },
-      { nama: 'Cetirizine 10 mg', aturan: '1 x 1 tablet malam hari' },
-      { nama: 'Tablet Hisap Dequalinium Chloride', aturan: '3 x 1 tablet hisap perlahan' },
-      { nama: 'Vitamin C 500 mg', aturan: '1 x 1 tablet setelah sarapan' }
-    ],
-    catatanDokter: 'Istirahat tirah baring minimal 2 hari. Minum air putih hangat minimal 2 liter/hari. Gunakan masker saat berinteraksi dengan keluarga di rumah.'
-  }
-]
+const isLoading = ref(false)
+const errorMessage = ref('')
+const patientNorm = ref('')
 
 // State List Kunjungan
 const visitsList = ref([])
 
-onMounted(() => {
-  // Ambil data kunjungan yang selesai dari default, ditambah kunjungan yang tersimpan di localStorage jika ada
-  try {
-    const savedCompleted = JSON.parse(localStorage.getItem('kliniku_completed_visits') || '[]')
-    if (savedCompleted.length > 0) {
-      visitsList.value = [...savedCompleted, ...defaultVisits]
-    } else {
-      visitsList.value = [...defaultVisits]
+// Format tanggal & waktu pemeriksaan ke format singkat Indonesia
+const formatVisitDateTime = (tanggal, waktuPemeriksaan) => {
+  if (!tanggal) return '-'
+  const datePart = String(tanggal).slice(0, 10)
+  const parts = datePart.split('-')
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
+  let formattedDate = datePart
+  if (parts.length === 3) {
+    const y = parseInt(parts[0], 10)
+    const m = parseInt(parts[1], 10) - 1
+    const d = parseInt(parts[2], 10)
+    if (months[m]) {
+      formattedDate = `${String(d).padStart(2, '0')} ${months[m]} ${y}`
     }
-  } catch (e) {
-    visitsList.value = [...defaultVisits]
   }
+  if (waktuPemeriksaan && String(waktuPemeriksaan).length >= 16) {
+    const timeStr = String(waktuPemeriksaan).slice(11, 16)
+    return `${formattedDate}, ${timeStr} WIB`
+  }
+  return formattedDate
+}
+
+// Parse JSON string secara aman
+const tryParseJson = (val) => {
+  if (typeof val !== 'string') return val
+  const trimmed = val.trim()
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try {
+      return JSON.parse(trimmed)
+    } catch (e) {
+      return val
+    }
+  }
+  return val
+}
+
+// Parse tanda vital (mendukung object JSON maupun teks)
+const parseTandaVital = (raw) => {
+  if (!raw) return null
+  const parsed = tryParseJson(raw)
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    return {
+      tekananDarah: parsed.tekanan_darah || parsed.tekananDarah || parsed.td || '-',
+      nadi: parsed.nadi || parsed.detak_nadi || '-',
+      suhu: parsed.suhu || parsed.suhu_tubuh || '-',
+      beratBadan: parsed.berat_badan || parsed.beratBadan || parsed.bb || '-',
+    }
+  }
+  const text = String(raw)
+  const tdMatch = text.match(/(?:TD|Tekanan\s*Darah)\s*[:=]?\s*([0-9]+\/[0-9]+\s*(?:mmHg)?)/i)
+  const nadiMatch = text.match(/(?:Nadi|HR)\s*[:=]?\s*([0-9]+\s*(?:x\/menit|x\/mnt|bpm)?)/i)
+  const suhuMatch = text.match(/(?:Suhu|Temp)\s*[:=]?\s*([0-9]+(?:[.,][0-9]+)?\s*(?:°?C)?)/i)
+  const bbMatch = text.match(/(?:BB|Berat\s*Badan)\s*[:=]?\s*([0-9]+(?:[.,][0-9]+)?\s*(?:kg)?)/i)
+  if (tdMatch || nadiMatch || suhuMatch || bbMatch) {
+    return {
+      tekananDarah: tdMatch ? tdMatch[1].trim() : '-',
+      nadi: nadiMatch ? nadiMatch[1].trim() : '-',
+      suhu: suhuMatch ? suhuMatch[1].trim() : '-',
+      beratBadan: bbMatch ? bbMatch[1].trim() : '-',
+    }
+  }
+  return null
+}
+
+// Parse diagnosa & kode ICD-10
+const parseDiagnosa = (raw) => {
+  if (!raw) return { summary: '-', detail: [] }
+  const parsed = tryParseJson(raw)
+  if (Array.isArray(parsed)) {
+    const detail = parsed.map((item) => {
+      if (item && typeof item === 'object') {
+        return {
+          kode: item.kode || item.kode_icd10 || item.icd10 || 'ICD-10',
+          nama: item.nama || item.deskripsi || item.diagnosa || '-',
+        }
+      }
+      return parseSingleDiagnosisLine(String(item))
+    })
+    return {
+      summary: detail.map((d) => d.nama).join(', ') || '-',
+      detail,
+    }
+  }
+  const lines = String(raw)
+    .split(/\r?\n|;/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const detail = lines.map(parseSingleDiagnosisLine)
+  return {
+    summary: detail.map((d) => (d.kode && d.kode !== 'ICD-10' ? `${d.kode} - ${d.nama}` : d.nama)).join(', ') || String(raw),
+    detail,
+  }
+}
+
+const parseSingleDiagnosisLine = (line) => {
+  const match = line.match(/^([A-Z]\d{2}(?:\.\d+)?)\s*[-:–]\s*(.+)$/i)
+  if (match) {
+    return { kode: match[1].toUpperCase(), nama: match[2].trim() }
+  }
+  return { kode: 'ICD-10', nama: line }
+}
+
+// Parse daftar tindakan medis
+const parseTindakan = (raw) => {
+  if (!raw) return null
+  const parsed = tryParseJson(raw)
+  if (Array.isArray(parsed)) {
+    const items = parsed.map((x) => (typeof x === 'object' ? (x.nama || x.tindakan || JSON.stringify(x)) : String(x))).filter(Boolean)
+    return items.length > 0 ? items : null
+  }
+  const items = String(raw)
+    .split(/\r?\n|;/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return items.length > 0 ? items : null
+}
+
+// Parse resep obat
+const parseResepObat = (raw) => {
+  if (!raw) return null
+  const parsed = tryParseJson(raw)
+  if (Array.isArray(parsed)) {
+    const items = parsed.map((item) => {
+      if (item && typeof item === 'object') {
+        return {
+          nama: item.nama || item.obat || '-',
+          aturan: item.aturan || item.dosis || item.aturan_pakai || '-',
+        }
+      }
+      return parseSingleResepLine(String(item))
+    })
+    return items.length > 0 ? items : null
+  }
+  const lines = String(raw)
+    .split(/\r?\n|;/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const items = lines.map(parseSingleResepLine)
+  return items.length > 0 ? items : null
+}
+
+const parseSingleResepLine = (line) => {
+  const match = line.match(/^(.+?)\s*(?:-|\(|:)\s*(.+?)\)?$/)
+  if (match) {
+    return { nama: match[1].trim(), aturan: match[2].trim() }
+  }
+  return { nama: line, aturan: 'Sesuai petunjuk dokter' }
+}
+
+// Petakan satu item rekam medis dari backend ke format UI kartu & modal
+const mapRecordToVisit = (r) => {
+  const diag = parseDiagnosa(r.diagnosa)
+  return {
+    id: r.rekam_medis_id,
+    tanggal: formatVisitDateTime(r.tanggal, r.waktu_pemeriksaan),
+    status: 'Selesai',
+    poli: r.poli?.poli_nama || '-',
+    dokter: r.dokter?.nama || '-',
+    diagnosa: diag.summary,
+    noRm: r.pasien?.norm || patientNorm.value || `RM-${r.rekam_medis_id}`,
+    keluhan: r.keluhan || '-',
+    tandaVital: parseTandaVital(r.tanda_vital),
+    diagnosaDetail: diag.detail,
+    tindakan: parseTindakan(r.tindakan),
+    resepObat: parseResepObat(r.resep_obat),
+    catatanDokter: r.catatan_dokter || '',
+  }
+}
+
+const fetchMedicalRecords = async () => {
+  isLoading.value = true
+  errorMessage.value = ''
+
+  try {
+    const [meRes, riwayatRes] = await Promise.all([
+      api.get('/me').catch(() => null),
+      api.get('/pasien/riwayat-medis'),
+    ])
+
+    const normFromMe = meRes?.data?.data?.profile?.norm
+    if (normFromMe) {
+      patientNorm.value = normFromMe
+    }
+
+    const rawRiwayat = riwayatRes.data?.data?.riwayat
+    const records = Array.isArray(rawRiwayat) ? rawRiwayat : []
+    visitsList.value = records.map(mapRecordToVisit)
+  } catch (err) {
+    const data = err?.response?.data
+    errorMessage.value = data?.message || 'Gagal memuat riwayat rekam medis dari server.'
+    visitsList.value = []
+  } finally {
+    isLoading.value = false
+  }
+}
+
+onMounted(() => {
+  fetchMedicalRecords()
 })
 
-// Buka Modal Rincian Rekam Medis
-const openDetail = (visit) => {
+// Buka Modal Rincian Rekam Medis & ambil detail terdekripsi terbaru dari GET /pasien/riwayat-medis/{id}
+const openDetail = async (visit) => {
   selectedRecord.value = visit
   isModalOpen.value = true
   document.body.style.overflow = 'hidden'
+
+  if (visit?.id) {
+    try {
+      const res = await api.get(`/pasien/riwayat-medis/${visit.id}`)
+      const detail = res.data?.data
+      if (detail) {
+        selectedRecord.value = mapRecordToVisit(detail)
+      }
+    } catch (e) {
+      // Tetap tampilkan ringkasan record yang sudah termuat
+    }
+  }
 }
 
 // Tutup Modal
@@ -204,7 +310,16 @@ const downloadResume = () => {
       </h1>
 
       <!-- Daftar Kartu Kunjungan Selesai -->
-      <div class="flex flex-col gap-4">
+      <div v-if="errorMessage" class="bg-white rounded-[16px] border border-[#F4E2EB] p-4 text-[13px] font-bold text-[#DC2626] mb-3">
+        {{ errorMessage }}
+      </div>
+      <div v-else-if="isLoading" class="bg-white rounded-[16px] border border-[#F4E2EB] p-5 text-[13px] text-[#7E7379] text-center">
+        Memuat riwayat kunjungan &amp; rekam medis...
+      </div>
+      <div v-else-if="visitsList.length === 0" class="bg-white rounded-[16px] border border-[#F4E2EB] p-6 text-[13px] text-[#7E7379] text-center">
+        Belum ada riwayat kunjungan dan rekam medis yang tercatat.
+      </div>
+      <div v-else class="flex flex-col gap-4">
         <article
           v-for="visit in visitsList"
           :key="visit.id"

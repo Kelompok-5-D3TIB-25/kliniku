@@ -1,6 +1,7 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
+import api from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
@@ -10,41 +11,196 @@ const logoLoadError = ref(false)
 
 // Data Resepsionis Aktif
 const adminUser = ref({
-  nama: 'Siti Rahmawati',
+  nama: 'Admin Loket',
   role: 'Admin Loket & Resepsionis',
   statusLoket: 'Online',
-  shift: 'Pagi (07:30 - 14:30 WIB)'
+  shift: 'Loket Pendaftaran'
 })
 
-// Form Walk-in Pasien Baru
+// Master Data Poli & Dokter dari Backend
+const poliList = ref([])
+const doctorList = ref([])
+const existingTodayPatients = ref([])
+const isLoadingMaster = ref(false)
+
+// Form Walk-in Pasien Baru / Lama
 const walkinForm = ref({
   nama: '',
   nik: '',
   telepon: '',
-  tipePasien: 'Umum / Mandiri',
-  poli: 'Poli Umum',
-  dokter: 'dr. Hendra Wijaya',
-  keluhan: ''
+  poliId: '',
+  dokterUserId: '',
+  keluhan: '',
+  matchedPasienUserId: null,
+  nikCheckMessage: '',
 })
 
 // State Pasien Walk-in yang Terdaftar
 const registeredPatient = ref({
-  noAntreanPoli: 'A-025',
-  poli: 'Poli Penyakit Dalam',
-  lokasi: 'Ruang Tunggu Poli Lantai 1 (Gedung A)',
-  namaLengkap: 'Rahmawati Soebandono',
-  noRm: 'RM-2024-8841',
-  nik: '3175084902810003',
-  spesialis: 'Poli Penyakit Dalam (Sp.PD)',
-  dokter: 'dr. Sarah Amanda, Sp.PD',
-  jadwal: 'Hari ini (Walk-in Langsung)',
-  email: 'rararungseng@gmail.com',
-  telepon: '+62 812-1234-5678',
-  waktuPendaftaran: '09:12 WIB'
+  noAntreanPoli: '-',
+  poli: '-',
+  lokasi: '-',
+  namaLengkap: '-',
+  noRm: '-',
+  nik: '-',
+  spesialis: '-',
+  dokter: '-',
+  jadwal: '-',
+  email: '-',
+  telepon: '-',
+  waktuPendaftaran: '-'
 })
 
-const hasRegistered = ref(true)
+const hasRegistered = ref(false)
 const isSubmitting = ref(false)
+const isLoggingOut = ref(false)
+
+// Dokter yang tersedia sesuai Poli terpilih
+const availableDoctors = computed(() => {
+  if (!walkinForm.value.poliId) return []
+  return doctorList.value.filter(
+    (d) => String(d.poliId) === String(walkinForm.value.poliId)
+  )
+})
+
+const handlePoliChange = () => {
+  walkinForm.value.dokterUserId = ''
+  if (availableDoctors.value.length === 1) {
+    walkinForm.value.dokterUserId = availableDoctors.value[0].id
+  }
+}
+
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
+}
+
+// Cek NIK via POST /check-nik saat mencapai 16 digit
+const handleNikInput = async (event) => {
+  const numericOnly = event.target.value.replace(/\D/g, '').slice(0, 16)
+  walkinForm.value.nik = numericOnly
+  event.target.value = numericOnly
+  walkinForm.value.matchedPasienUserId = null
+  walkinForm.value.nikCheckMessage = ''
+
+  if (numericOnly.length === 16) {
+    // Cek terlebih dahulu apakah pasien ada di daftar antrean hari ini untuk mendapatkan user_id
+    const todayMatch = existingTodayPatients.value.find((p) => p.nik === numericOnly)
+    if (todayMatch?.userId) {
+      walkinForm.value.matchedPasienUserId = todayMatch.userId
+      if (!walkinForm.value.nama && todayMatch.nama) {
+        walkinForm.value.nama = todayMatch.nama
+      }
+      walkinForm.value.nikCheckMessage = 'NIK terdaftar (Pasien Lama ditemukan di antrean hari ini).'
+      return
+    }
+
+    try {
+      const res = await api.post('/check-nik', { nik: numericOnly })
+      if (res.data?.available) {
+        walkinForm.value.nikCheckMessage = 'NIK valid dan siap didaftarkan sebagai pasien baru.'
+      }
+    } catch (err) {
+      if (err?.response?.status === 409) {
+        walkinForm.value.nikCheckMessage =
+          'NIK sudah terdaftar di sistem (Pasien Lama). Catatan: endpoint walk-in memerlukan pasien_user_id jika bukan pasien baru.'
+      } else {
+        walkinForm.value.nikCheckMessage = extractApiError(err, 'Format NIK tidak valid.')
+      }
+    }
+  }
+}
+
+// Muat profil admin, daftar poli, dokter, dan antrean walk-in terbaru dari backend
+const fetchInitialData = async () => {
+  isLoadingMaster.value = true
+  try {
+    const [meRes, poliRes, dokterRes, antreanRes] = await Promise.all([
+      api.get('/me').catch(() => null),
+      api.get('/polis'),
+      api.get('/booking/dokter'),
+      api.get('/loket/antrean-hari-ini').catch(() => null),
+    ])
+
+    const me = meRes?.data?.data
+    if (me) {
+      adminUser.value = {
+        ...adminUser.value,
+        nama: me.user_nama || 'Admin Loket',
+        role: me.profile?.jabatan || 'Admin Loket & Resepsionis',
+        shift: me.profile?.shift || 'Loket Pendaftaran',
+      }
+    }
+
+    const rawPolis = Array.isArray(poliRes.data?.data) ? poliRes.data.data : []
+    poliList.value = rawPolis.map((p) => ({
+      id: p.poli_id,
+      nama: p.poli_nama,
+    }))
+
+    const rawDokters = Array.isArray(dokterRes.data?.data) ? dokterRes.data.data : []
+    doctorList.value = rawDokters.map((d) => ({
+      id: d.dokter_user_id,
+      poliId: d.poli?.poli_id ?? null,
+      poliNama: d.poli?.poli_nama || '-',
+      nama: d.nama || '-',
+      spesialisasi: d.spesialisasi || '-',
+    }))
+
+    const rawAntreans = Array.isArray(antreanRes?.data?.data?.antrean)
+      ? antreanRes.data.data.antrean
+      : []
+
+    existingTodayPatients.value = rawAntreans.map((a) => ({
+      userId: a.pasien?.user_id || null,
+      nik: a.pasien?.nik || '',
+      nama: a.pasien?.nama || '',
+      norm: a.pasien?.norm || '',
+    }))
+
+    const latestWalkin = [...rawAntreans]
+      .reverse()
+      .find((a) => a.antrean_jenis === 'walkin')
+
+    if (latestWalkin) {
+      registeredPatient.value = {
+        noAntreanPoli: latestWalkin.antrean_nomor || '-',
+        poli: latestWalkin.poli?.poli_nama || '-',
+        lokasi: latestWalkin.poli?.poli_nama || 'Ruang Tunggu Poliklinik',
+        namaLengkap: latestWalkin.pasien?.nama || '-',
+        noRm: latestWalkin.pasien?.norm || '-',
+        nik: latestWalkin.pasien?.nik || '-',
+        spesialis: latestWalkin.poli?.poli_nama || '-',
+        dokter: latestWalkin.dokter?.nama || '-',
+        jadwal: 'Hari ini (Walk-in Langsung)',
+        email: '-',
+        telepon: '-',
+        waktuPendaftaran: latestWalkin.waktu_checkin
+          ? `${String(latestWalkin.waktu_checkin).slice(0, 5)} WIB`
+          : 'Hari Ini',
+      }
+      hasRegistered.value = true
+    }
+  } catch (err) {
+    triggerToast(
+      'Gagal Memuat Data Loket',
+      extractApiError(err, 'Tidak dapat memuat daftar poli dan dokter dari server.'),
+      'Error',
+      'warning'
+    )
+  } finally {
+    isLoadingMaster.value = false
+  }
+}
+
+onMounted(() => {
+  fetchInitialData()
+})
 
 // State Toast Notifikasi
 const showToast = ref(false)
@@ -63,85 +219,117 @@ const triggerToast = (title, message, tag = 'Notifikasi', type = 'success') => {
   showToast.value = true
   toastTimer = setTimeout(() => {
     showToast.value = false
-  }, 3500)
+  }, 4000)
 }
 
-// Submit Pasien Walk-in
-const submitWalkin = () => {
-  if (!walkinForm.value.nama || !walkinForm.value.nik) {
-    triggerToast('Data Belum Lengkap', 'Harap lengkapi nama dan NIK pasien sebelum mendaftar!', 'Peringatan', 'warning')
+// Submit Pasien Walk-in -> POST /loket/pendaftaran-walkin
+const submitWalkin = async () => {
+  if (isSubmitting.value) return
+
+  if (!walkinForm.value.nama.trim() || !walkinForm.value.nik.trim() || !walkinForm.value.dokterUserId) {
+    triggerToast('Data Belum Lengkap', 'Harap lengkapi nama, NIK (16 digit), poli, dan dokter praktik!', 'Peringatan', 'warning')
+    return
+  }
+
+  if (!walkinForm.value.matchedPasienUserId && !walkinForm.value.telepon.trim()) {
+    triggerToast('Nomor WhatsApp Wajib Diisi', 'Harap isi nomor WhatsApp / telepon aktif pasien baru (min. 9 digit).', 'Peringatan', 'warning')
     return
   }
 
   isSubmitting.value = true
 
-  setTimeout(() => {
-    isSubmitting.value = false
-    const patientName = walkinForm.value.nama
-    const randomTicket = `A-0${Math.floor(25 + Math.random() * 20)}`
+  try {
+    const payload = {
+      dokter_user_id: walkinForm.value.dokterUserId,
+      keluhan: walkinForm.value.keluhan.trim() || undefined,
+    }
+
+    if (walkinForm.value.matchedPasienUserId) {
+      payload.pasien_user_id = walkinForm.value.matchedPasienUserId
+    } else {
+      payload.nik = walkinForm.value.nik.trim()
+      payload.nama = walkinForm.value.nama.trim()
+      payload.nowa = walkinForm.value.telepon.replace(/\D/g, '')
+    }
+
+    const res = await api.post('/loket/pendaftaran-walkin', payload)
+    const resData = res.data?.data || {}
+
     registeredPatient.value = {
-      noAntreanPoli: randomTicket,
-      poli: walkinForm.value.poli,
-      lokasi: 'Ruang Tunggu Poli Lantai 1 (Gedung A)',
-      namaLengkap: patientName,
-      noRm: `RM-2024-${Math.floor(1000 + Math.random() * 9000)}`,
-      nik: walkinForm.value.nik,
-      spesialis: walkinForm.value.poli,
-      dokter: walkinForm.value.dokter,
+      noAntreanPoli: resData.antrean_nomor || '-',
+      poli: resData.poli?.poli_nama || '-',
+      lokasi: resData.poli?.poli_nama || 'Ruang Tunggu Poliklinik',
+      namaLengkap: resData.pasien?.nama || walkinForm.value.nama.trim(),
+      noRm: resData.pasien?.norm || '-',
+      nik: walkinForm.value.nik.trim(),
+      spesialis: resData.poli?.poli_nama || '-',
+      dokter: resData.dokter?.nama || '-',
       jadwal: 'Hari ini (Walk-in Langsung)',
-      email: `${patientName.toLowerCase().replace(/[^a-z0-9]/g, '')}@gmail.com`,
-      telepon: walkinForm.value.telepon || '+62 812-9876-5432',
-      waktuPendaftaran: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
+      email: '-',
+      telepon: walkinForm.value.telepon.trim() || '-',
+      waktuPendaftaran: resData.waktu_cetak
+        ? `${String(resData.waktu_cetak).slice(11, 16)} WIB`
+        : new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
     }
     hasRegistered.value = true
 
-    // Simpan ke storage antrean walk-in agar tampil di Beranda
-    try {
-      const existingWalkins = JSON.parse(localStorage.getItem('kliniku_walkins') || '[]')
-      existingWalkins.push({
-        noTiket: randomTicket,
-        nama: patientName,
-        nik: walkinForm.value.nik,
-        poli: walkinForm.value.poli,
-        dokter: walkinForm.value.dokter,
-        metodeDaftar: 'Walk-in',
-        jam: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
-      })
-      localStorage.setItem('kliniku_walkins', JSON.stringify(existingWalkins))
-    } catch (e) {
-      console.warn('Gagal menyimpan antrean walkin:', e)
-    }
+    const registeredName = registeredPatient.value.namaLengkap
+    const registeredTicket = registeredPatient.value.noAntreanPoli
 
     // Reset form
     walkinForm.value.nama = ''
     walkinForm.value.nik = ''
     walkinForm.value.telepon = ''
     walkinForm.value.keluhan = ''
+    walkinForm.value.matchedPasienUserId = null
+    walkinForm.value.nikCheckMessage = ''
 
     triggerToast(
       'Pendaftaran Walk-in Berhasil Disimpan!',
-      `Berhasil menyimpan data untuk pendaftaran pasien walk-in (${patientName}). Nomor antrean ${randomTicket} diterbitkan.`,
+      res.data?.message || `Pasien ${registeredName} terdaftar dengan nomor antrean ${registeredTicket}.`,
       'Walk-in Berhasil'
     )
-  }, 400)
+  } catch (err) {
+    triggerToast(
+      'Pendaftaran Walk-in Gagal',
+      extractApiError(err, 'Gagal mendaftarkan pasien walk-in. Periksa kuota dokter dan kelengkapan data.'),
+      'Gagal',
+      'warning'
+    )
+  } finally {
+    isSubmitting.value = false
+  }
 }
 
 const cetakTiket = () => {
   triggerToast(
-    'Tiket Walk-in Berhasil Dicetak!',
-    `Berhasil mencetak tiket untuk pasien walk-in (${registeredPatient.value.namaLengkap} - No. Antrean ${registeredPatient.value.noAntreanPoli}).`,
+    'Tiket Walk-in Siap Dicetak!',
+    `Mencetak tiket pasien walk-in (${registeredPatient.value.namaLengkap} - No. Antrean ${registeredPatient.value.noAntreanPoli}).`,
     'Cetak Tiket'
   )
+  window.print()
 }
 
-// Logout
+// Logout -> POST /logout
 const handleLogout = () => {
   showLogoutModal.value = true
 }
 
-const confirmLogout = () => {
-  showLogoutModal.value = false
-  router.push('/login')
+const confirmLogout = async () => {
+  if (isLoggingOut.value) return
+  isLoggingOut.value = true
+  try {
+    await api.post('/logout')
+  } catch (e) {
+    // Tetap bersihkan sesi lokal
+  } finally {
+    isLoggingOut.value = false
+    showLogoutModal.value = false
+    localStorage.removeItem('token')
+    localStorage.removeItem('role')
+    localStorage.removeItem('kliniku_active_user')
+    router.push('/login')
+  }
 }
 </script>
 
@@ -329,13 +517,18 @@ const confirmLogout = () => {
                   Nomor Induk Kependudukan (NIK) <span class="text-[#DC2626]">*</span>
                 </label>
                 <input
-                  v-model="walkinForm.nik"
+                  :value="walkinForm.nik"
+                  @input="handleNikInput"
                   type="text"
+                  inputmode="numeric"
                   maxlength="16"
                   required
                   placeholder="16 digit NIK KTP"
                   class="w-full px-3 py-2.5 rounded-[10px] border border-[#E5D7DF] font-mono font-medium outline-none focus:border-[#6D314F] text-[#1F1A1D]"
                 />
+                <p v-if="walkinForm.nikCheckMessage" class="text-[11px] text-[#6D314F] mt-1 mb-0 font-medium">
+                  {{ walkinForm.nikCheckMessage }}
+                </p>
               </div>
             </div>
 
@@ -360,15 +553,15 @@ const confirmLogout = () => {
                 </label>
                 <div class="relative flex items-center">
                   <select
-                    v-model="walkinForm.poli"
-                    class="w-full appearance-none pl-3.5 pr-10 py-2.5 rounded-[10px] border border-[#E5D7DF] font-medium outline-none focus:border-[#6D314F] bg-white text-[#1F1A1D] cursor-pointer"
+                    v-model="walkinForm.poliId"
+                    @change="handlePoliChange"
+                    :disabled="isLoadingMaster"
+                    class="w-full appearance-none pl-3.5 pr-10 py-2.5 rounded-[10px] border border-[#E5D7DF] font-medium outline-none focus:border-[#6D314F] bg-white text-[#1F1A1D] cursor-pointer disabled:opacity-60"
                   >
-                    <option value="Poli Umum">Poli Umum</option>
-                    <option value="Poli Gigi & Mulut">Poli Gigi &amp; Mulut</option>
-                    <option value="Poli Penyakit Dalam">Poli Penyakit Dalam</option>
-                    <option value="Poli Spesialis Anak">Poli Spesialis Anak</option>
-                    <option value="Poli Mata">Poli Mata</option>
-                    <option value="Poli Kandungan">Poli Kandungan</option>
+                    <option value="" disabled>Pilih poli tujuan</option>
+                    <option v-for="poli in poliList" :key="poli.id" :value="poli.id">
+                      {{ poli.nama }}
+                    </option>
                   </select>
                   <div class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center text-[#6D314F]">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -385,14 +578,14 @@ const confirmLogout = () => {
                 </label>
                 <div class="relative flex items-center">
                   <select
-                    v-model="walkinForm.dokter"
-                    class="w-full appearance-none pl-3.5 pr-10 py-2.5 rounded-[10px] border border-[#E5D7DF] font-medium outline-none focus:border-[#6D314F] bg-white text-[#1F1A1D] cursor-pointer"
+                    v-model="walkinForm.dokterUserId"
+                    :disabled="!walkinForm.poliId || isLoadingMaster"
+                    class="w-full appearance-none pl-3.5 pr-10 py-2.5 rounded-[10px] border border-[#E5D7DF] font-medium outline-none focus:border-[#6D314F] bg-white text-[#1F1A1D] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <option value="dr. Hendra Wijaya">dr. Hendra Wijaya (Poli Umum / Anak)</option>
-                    <option value="drg. Rina Permata, Sp.Ort">drg. Rina Permata, Sp.Ort</option>
-                    <option value="dr. Sarah Amanda, Sp.PD">dr. Sarah Amanda, Sp.PD</option>
-                    <option value="dr. Anita Kusuma, Sp.M">dr. Anita Kusuma, Sp.M</option>
-                    <option value="dr. Nurul Hidayati, Sp.OG">dr. Nurul Hidayati, Sp.OG</option>
+                    <option value="" disabled>Pilih dokter praktik</option>
+                    <option v-for="doc in availableDoctors" :key="doc.id" :value="doc.id">
+                      {{ doc.nama }}
+                    </option>
                   </select>
                   <div class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center text-[#6D314F]">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

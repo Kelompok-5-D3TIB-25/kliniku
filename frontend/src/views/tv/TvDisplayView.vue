@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
+import api from '@/services/api'
 
 const router = useRouter()
 
@@ -14,26 +15,32 @@ const formatLoketName = (val) => {
   return str.replace(/loket\s*0?1/gi, 'Loket')
 }
 
-// Data Antrean Default TV
-const defaultQueue = {
-  noTiket: 'A-023',
-  nama: 'Clarissa Putri',
-  poli: 'Poli Umum',
+// State Antrean TV Real-time dari API /display/tv
+const currentQueue = ref({
+  antreanId: null,
+  noTiket: '-',
+  nama: '',
+  poli: 'Menunggu Panggilan',
   loket: 'Loket',
-  lokasi: 'POLIKLINIK 1 • LT. 1',
-  panggilanKe: 1,
-  timestamp: Date.now()
-}
+  lokasi: 'POLIKLINIK KLINIKU',
+  panggilanKe: 0,
+  waktuPanggil: '',
+  teksTts: '',
+  timestamp: 0
+})
 
-const currentQueue = ref({ ...defaultQueue })
+const displayPolis = ref([])
 const isAudioEnabled = ref(true)
 const isSpeaking = ref(false)
 const isFullscreen = ref(false)
 const tvContainer = ref(null)
+const isFetchingTv = ref(false)
+const lastCallSignature = ref('')
 
 // Jam Real-time format HH:mm WIB
-const currentTime = ref('10:45')
+const currentTime = ref('00:00')
 let clockTimer = null
+let tvPollTimer = null
 
 const updateClock = () => {
   const now = new Date()
@@ -67,7 +74,7 @@ const playDingDongChime = () => {
       osc1.start(ctx.currentTime)
       osc1.stop(ctx.currentTime + 0.6)
 
-      // Nada 2: A4 (440 Hz) setelah 0.4 detik
+      // Nada 2: A4 (440 Hz) setelah 0.35 detik
       setTimeout(() => {
         try {
           const osc2 = ctx.createOscillator()
@@ -98,7 +105,7 @@ const playDingDongChime = () => {
 
 // Pengumuman Suara (SpeechSynthesis)
 const speakAnnouncement = (queue) => {
-  if (!isAudioEnabled.value) return
+  if (!isAudioEnabled.value || !queue || !queue.noTiket || queue.noTiket === '-') return
 
   isSpeaking.value = true
   playDingDongChime().then(() => {
@@ -110,10 +117,11 @@ const speakAnnouncement = (queue) => {
     try {
       window.speechSynthesis.cancel()
 
-      // Teks pengumuman
       const loketText = formatLoketName(queue.loket)
-      const poliText = queue.poli || 'Poli Umum'
-      const text = `Nomor antrean, ${queue.noTiket}, silakan menuju ${loketText}, ${poliText}`
+      const poliText = queue.poli || 'Poliklinik'
+      const text =
+        queue.teksTts ||
+        `Nomor antrean, ${queue.noTiket}, silakan menuju ${loketText}, ${poliText}`
 
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.lang = 'id-ID'
@@ -134,42 +142,91 @@ const speakAnnouncement = (queue) => {
   })
 }
 
-// Muat Antrean Aktif dari LocalStorage
-const loadActiveQueue = (triggerSound = false) => {
+// Muat Data TV Ruang Tunggu dari GET /display/tv
+const fetchTvDisplay = async (triggerSound = false) => {
+  if (isFetchingTv.value) return
+  isFetchingTv.value = true
+
   try {
-    const raw = localStorage.getItem('kliniku_calling_queue')
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      const cleanLoket = formatLoketName(parsed.loket)
-      const hasChanged = currentQueue.value.noTiket !== parsed.noTiket ||
-                         currentQueue.value.loket !== cleanLoket ||
-                         currentQueue.value.timestamp !== parsed.timestamp
+    const res = await api.get('/display/tv')
+    const data = res.data?.data || {}
+    const poliRows = Array.isArray(data.display_poli) ? data.display_poli : []
+    displayPolis.value = poliRows
 
+    const latest = data.panggilan_terbaru
+
+    if (latest && latest.antrean_nomor) {
+      const matchedPoli = poliRows.find(
+        (p) => p.antrean_id === latest.antrean_id || p.poli_nama === latest.poli_nama
+      )
+      const panggilanKe = matchedPoli?.panggilan_ke || 1
+      const callSignature = `${latest.antrean_id}|${latest.antrean_nomor}|${latest.waktu_panggil || ''}|${panggilanKe}`
+      const hasChanged = lastCallSignature.value !== '' && lastCallSignature.value !== callSignature
+
+      lastCallSignature.value = callSignature
       currentQueue.value = {
-        noTiket: parsed.noTiket || 'A-023',
-        nama: parsed.nama || 'Clarissa Putri',
-        poli: parsed.poli || 'Poli Umum',
-        loket: cleanLoket,
-        lokasi: parsed.lokasi || 'POLIKLINIK 1 • LT. 1',
-        panggilanKe: parsed.panggilanKe || 1,
-        timestamp: parsed.timestamp || Date.now()
-      }
-
-      // Bersihkan jika data tersimpan di browser masih menyimpan 'Loket 01'
-      if (parsed.loket !== cleanLoket) {
-        parsed.loket = cleanLoket
-        localStorage.setItem('kliniku_calling_queue', JSON.stringify(parsed))
+        antreanId: latest.antrean_id,
+        noTiket: latest.antrean_nomor,
+        nama: '',
+        poli: latest.poli_nama || 'Poliklinik',
+        loket: 'Loket',
+        lokasi: `POLIKLINIK KLINIKU • ${String(latest.poli_nama || 'RUANG TUNGGU').toUpperCase()}`,
+        panggilanKe,
+        waktuPanggil: latest.waktu_panggil || '',
+        teksTts: latest.teks_panggilan || matchedPoli?.teks_tts || '',
+        timestamp: Date.now()
       }
 
       if (triggerSound && hasChanged) {
         speakAnnouncement(currentQueue.value)
       }
     } else {
-      // Set default jika belum ada data di localStorage
-      localStorage.setItem('kliniku_calling_queue', JSON.stringify(defaultQueue))
+      // Fallback jika panggilan_terbaru null: cek apakah ada poli dengan status aktif selain standby
+      const activePoli = poliRows.find(
+        (p) => p.status && p.status !== 'standby' && p.nomor_dipanggil && p.nomor_dipanggil !== '-'
+      )
+
+      if (activePoli) {
+        const callSignature = `${activePoli.antrean_id}|${activePoli.nomor_dipanggil}|${activePoli.waktu_panggil || ''}|${activePoli.panggilan_ke || 0}`
+        const hasChanged = lastCallSignature.value !== '' && lastCallSignature.value !== callSignature
+
+        lastCallSignature.value = callSignature
+        currentQueue.value = {
+          antreanId: activePoli.antrean_id,
+          noTiket: activePoli.nomor_dipanggil,
+          nama: '',
+          poli: activePoli.poli_nama || 'Poliklinik',
+          loket: 'Loket',
+          lokasi: `POLIKLINIK KLINIKU • ${String(activePoli.poli_nama || 'RUANG TUNGGU').toUpperCase()}`,
+          panggilanKe: activePoli.panggilan_ke || 1,
+          waktuPanggil: activePoli.waktu_panggil || '',
+          teksTts: activePoli.teks_tts || '',
+          timestamp: Date.now()
+        }
+
+        if (triggerSound && hasChanged) {
+          speakAnnouncement(currentQueue.value)
+        }
+      } else {
+        lastCallSignature.value = 'standby'
+        currentQueue.value = {
+          antreanId: null,
+          noTiket: '-',
+          nama: '',
+          poli: 'Menunggu Panggilan',
+          loket: 'Loket',
+          lokasi: 'POLIKLINIK KLINIKU • RUANG TUNGGU',
+          panggilanKe: 0,
+          waktuPanggil: '',
+          teksTts: '',
+          timestamp: Date.now()
+        }
+      }
     }
-  } catch (e) {
-    console.warn('Gagal membaca antrean aktif:', e)
+  } catch (err) {
+    console.warn('Gagal memuat data TV dari /display/tv:', err)
+  } finally {
+    isFetchingTv.value = false
   }
 }
 
@@ -188,59 +245,63 @@ const toggleFullscreen = () => {
   }
 }
 
-// Simulasi Coba Panggil Tiket Lain (Untuk Pengujian Langsung di Layar TV)
-const quickTestCalls = [
-  { noTiket: 'A-023', nama: 'Clarissa Putri', poli: 'Poli Umum', loket: 'Loket' },
-  { noTiket: 'A-020', nama: 'Bambang Sutrisno', poli: 'Poli Jantung & Pembuluh', loket: 'Loket' },
-  { noTiket: 'B-004', nama: 'Kayla Nadira', poli: 'Poli Spesialis Anak', loket: 'Loket' },
-  { noTiket: 'A-021', nama: 'Ratna Dewi', poli: 'Poli Gigi & Mulut', loket: 'Loket' }
-]
-
-const testCall = (item) => {
-  const data = {
-    ...item,
-    lokasi: 'POLIKLINIK 1 • LT. 1',
-    panggilanKe: 1,
-    timestamp: Date.now()
-  }
-  localStorage.setItem('kliniku_calling_queue', JSON.stringify(data))
-  currentQueue.value = data
-  speakAnnouncement(data)
+const handleFullscreenChange = () => {
+  isFullscreen.value = !!document.fullscreenElement
 }
 
-// Teks teks pengumuman yang ditampilkan pada bar suara
-const announcementText = computed(() => {
-  const loket = formatLoketName(currentQueue.value.loket)
-  const poli = currentQueue.value.poli || 'Poli Umum'
-  return `"Ding-dong! Nomor antrean ${currentQueue.value.noTiket}, silakan menuju ${loket} (${poli})..."`
+// Daftar antrean aktif per poli dari API /display/tv untuk bar pilih cepat TV
+const quickTestCalls = computed(() => {
+  return displayPolis.value
+    .filter((p) => p.nomor_dipanggil && p.nomor_dipanggil !== '-')
+    .map((p) => ({
+      antreanId: p.antrean_id,
+      noTiket: p.nomor_dipanggil,
+      poli: p.poli_nama || 'Poliklinik',
+      loket: 'Loket',
+      lokasi: `POLIKLINIK KLINIKU • ${String(p.poli_nama || 'RUANG TUNGGU').toUpperCase()}`,
+      panggilanKe: p.panggilan_ke || 1,
+      teksTts: p.teks_tts || '',
+    }))
 })
 
-// Listen storage event untuk multi-tab sync dari Portal Admin
-const handleStorageChange = (e) => {
-  if (!e || e.key === 'kliniku_calling_queue' || e.key === null) {
-    loadActiveQueue(true)
+const testCall = (item) => {
+  currentQueue.value = {
+    ...item,
+    timestamp: Date.now()
   }
+  speakAnnouncement(currentQueue.value)
 }
+
+// Teks pengumuman yang ditampilkan pada bar suara
+const announcementText = computed(() => {
+  if (!currentQueue.value.noTiket || currentQueue.value.noTiket === '-') {
+    return '"Menunggu panggilan antrean berikutnya dari loket pendaftaran..."'
+  }
+  const loket = formatLoketName(currentQueue.value.loket)
+  const poli = currentQueue.value.poli || 'Poliklinik'
+  return `"Ding-dong! Nomor antrean ${currentQueue.value.noTiket}, silakan menuju ${loket} (${poli})..."`
+})
 
 onMounted(() => {
   updateClock()
   clockTimer = setInterval(updateClock, 1000)
 
-  // Baca antrean tersimpan awal
-  loadActiveQueue(false)
+  // Muat data antrean TV awal dari backend
+  fetchTvDisplay(false)
 
-  // Pasang listener sinkronisasi real-time
-  window.addEventListener('storage', handleStorageChange)
+  // Polling otomatis setiap 4 detik (3-5 detik) agar TV otomatis sinkron dengan aksi Loket
+  tvPollTimer = setInterval(() => {
+    fetchTvDisplay(true)
+  }, 4000)
 
   // Listener fullscreen change
-  document.addEventListener('fullscreenchange', () => {
-    isFullscreen.value = !!document.fullscreenElement
-  })
+  document.addEventListener('fullscreenchange', handleFullscreenChange)
 })
 
 onUnmounted(() => {
   if (clockTimer) clearInterval(clockTimer)
-  window.removeEventListener('storage', handleStorageChange)
+  if (tvPollTimer) clearInterval(tvPollTimer)
+  document.removeEventListener('fullscreenchange', handleFullscreenChange)
   if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel()
   }

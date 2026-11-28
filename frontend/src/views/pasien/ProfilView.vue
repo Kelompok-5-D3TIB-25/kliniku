@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import api from '@/services/api'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
 
@@ -8,15 +9,64 @@ const router = useRouter()
 
 // Data Profil Pasien
 const profil = ref({
-  namaLengkap: 'Rahmawati Soebandono',
-  nik: '3172345678987',
-  whatsapp: '+62 812-1234-5678',
-  email: 'rahmawati.soebandono@gmail.com',
-  tanggalLahir: '14 Agustus 1990',
-  usia: '34 Tahun',
-  alamat: 'Jl. Sudirman No. 45, RT 04 / RW 02, Jakarta Selatan',
+  namaLengkap: 'Pasien',
+  nik: '-',
+  whatsapp: '-',
+  email: '-',
+  rawTanggalLahir: '',
+  tanggalLahir: '-',
+  usia: '-',
+  alamat: '-',
+  norm: '',
   foto: ''
 })
+
+const isLoadingProfile = ref(false)
+const isSavingProfile = ref(false)
+const isSavingSecurity = ref(false)
+const isLoggingOut = ref(false)
+const editErrorMessage = ref('')
+const securityErrorMessage = ref('')
+
+// Format tanggal YYYY-MM-DD ke bahasa Indonesia (contoh: 14 Agustus 1990)
+const formatTanggalIndo = (dateStr) => {
+  if (!dateStr) return '-'
+  const parts = String(dateStr).slice(0, 10).split('-')
+  if (parts.length !== 3) return dateStr
+  const y = parseInt(parts[0], 10)
+  const m = parseInt(parts[1], 10) - 1
+  const d = parseInt(parts[2], 10)
+  const months = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ]
+  if (Number.isNaN(y) || Number.isNaN(m) || Number.isNaN(d) || !months[m]) return dateStr
+  return `${d} ${months[m]} ${y}`
+}
+
+// Hitung usia dari tanggal lahir YYYY-MM-DD
+const calculateAgeLabel = (dateStr) => {
+  if (!dateStr) return '-'
+  const birth = new Date(String(dateStr).slice(0, 10))
+  if (Number.isNaN(birth.getTime())) return '-'
+  const today = new Date()
+  let age = today.getFullYear() - birth.getFullYear()
+  const monthDiff = today.getMonth() - birth.getMonth()
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
+    age--
+  }
+  return age >= 0 ? `${age} Tahun` : '-'
+}
+
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
+}
 
 // State File Upload Foto Profil
 const fileInputRef = ref(null)
@@ -48,10 +98,29 @@ const cancelLogout = () => {
   isLogoutModalOpen.value = false
 }
 
-const confirmLogout = () => {
-  isLogoutModalOpen.value = false
-  localStorage.removeItem('kliniku_active_user')
-  router.push('/login')
+const confirmLogout = async () => {
+  if (isLoggingOut.value) return
+  isLoggingOut.value = true
+
+  try {
+    await api.post('/logout')
+  } catch (e) {
+    // Tetap bersihkan sesi lokal jika token sudah kedaluwarsa
+  } finally {
+    isLoggingOut.value = false
+    isLogoutModalOpen.value = false
+    localStorage.removeItem('token')
+    localStorage.removeItem('role')
+    localStorage.removeItem('kliniku_active_user')
+    localStorage.removeItem('kliniku_patient_profile')
+    try {
+      sessionStorage.removeItem('kliniku_otp_session')
+      sessionStorage.removeItem('kliniku_show_login_toast')
+    } catch (e) {
+      // ignore
+    }
+    router.push('/login')
+  }
 }
 
 const triggerFileInput = () => {
@@ -115,69 +184,157 @@ const passwordForm = ref({
   konfirmasiPassword: ''
 })
 
+// Terapkan data respons API /me ke state profil
+const applyMeResponse = (me) => {
+  if (!me) return
+  const rawTgl = me.profile?.tgllahir || ''
+  profil.value = {
+    ...profil.value,
+    namaLengkap: me.user_nama || profil.value.namaLengkap,
+    nik: me.user_nik || '-',
+    whatsapp: me.user_nowa || '-',
+    email: me.user_email || '-',
+    rawTanggalLahir: rawTgl,
+    tanggalLahir: rawTgl ? formatTanggalIndo(rawTgl) : '-',
+    usia: rawTgl ? calculateAgeLabel(rawTgl) : '-',
+    alamat: me.profile?.alamat || '-',
+    norm: me.profile?.norm || '',
+  }
+
+  try {
+    localStorage.setItem('kliniku_patient_profile', JSON.stringify(profil.value))
+    localStorage.setItem(
+      'kliniku_active_user',
+      JSON.stringify({
+        ...me,
+        namaLengkap: profil.value.namaLengkap,
+        nik: profil.value.nik,
+        email: profil.value.email,
+        alamat: profil.value.alamat,
+      })
+    )
+    window.dispatchEvent(new Event('kliniku-profile-updated'))
+  } catch (e) {
+    // ignore
+  }
+}
+
+// Ambil data profil pasien yang sedang login via GET /me
+const fetchProfile = async () => {
+  isLoadingProfile.value = true
+  try {
+    const res = await api.get('/me')
+    const me = res.data?.data
+    applyMeResponse(me)
+  } catch (err) {
+    console.error('Gagal mengambil profil dari backend:', err)
+    triggerToast('Gagal Memuat Profil', extractApiError(err, 'Tidak dapat memuat data profil dari server.'), 'Error')
+  } finally {
+    isLoadingProfile.value = false
+  }
+}
+
 onMounted(() => {
+  // Baca foto lokal terlebih dahulu jika ada
   try {
     const saved = localStorage.getItem('kliniku_patient_profile')
     if (saved) {
-      profil.value = { ...profil.value, ...JSON.parse(saved) }
-    } else {
-      const activeUser = localStorage.getItem('kliniku_active_user')
-      if (activeUser) {
-        const parsed = JSON.parse(activeUser)
-        if (parsed.namaLengkap) profil.value.namaLengkap = parsed.namaLengkap
-        if (parsed.nik) profil.value.nik = parsed.nik
-        if (parsed.email) profil.value.email = parsed.email
-        if (parsed.alamat) profil.value.alamat = parsed.alamat
+      const parsed = JSON.parse(saved)
+      if (parsed?.foto) {
+        profil.value.foto = parsed.foto
       }
     }
   } catch (e) {
-    console.error('Gagal memuat data profil:', e)
+    // ignore
   }
+
+  fetchProfile()
 })
 
 // Buka Modal Edit
 const openEditModal = () => {
-  editForm.value = { ...profil.value }
+  editErrorMessage.value = ''
+  editForm.value = {
+    ...profil.value,
+    tanggalLahir: profil.value.rawTanggalLahir || profil.value.tanggalLahir,
+  }
   isEditModalOpen.value = true
 }
 
-// Simpan Perubahan Data
-const saveProfile = () => {
-  profil.value = { ...editForm.value }
+// Simpan Perubahan Data ke backend (PUT /me)
+const saveProfile = async () => {
+  if (isSavingProfile.value) return
+
+  editErrorMessage.value = ''
+  isSavingProfile.value = true
+
   try {
-    localStorage.setItem('kliniku_patient_profile', JSON.stringify(profil.value))
-    // Sinkronkan juga active_user jika ada perubahan nama/nik/alamat/email
-    const active = JSON.parse(localStorage.getItem('kliniku_active_user') || '{}')
-    active.namaLengkap = profil.value.namaLengkap
-    active.nik = profil.value.nik
-    active.email = profil.value.email
-    active.alamat = profil.value.alamat
-    localStorage.setItem('kliniku_active_user', JSON.stringify(active))
-  } catch (e) {
-    console.error('Gagal menyimpan profil:', e)
+    const payload = {
+      nama: String(editForm.value.namaLengkap || '').trim(),
+      nowa: String(editForm.value.whatsapp || '').trim(),
+      email: String(editForm.value.email || '').trim(),
+      tgllahir: editForm.value.tanggalLahir,
+      alamat: String(editForm.value.alamat || '').trim(),
+    }
+
+    const res = await api.put('/me', payload)
+    const updatedMe = res.data?.data
+
+    if (updatedMe) {
+      applyMeResponse(updatedMe)
+    } else {
+      await fetchProfile()
+    }
+
+    isEditModalOpen.value = false
+    triggerToast('Perubahan Berhasil Disimpan!', res.data?.message || 'Data pribadi akun Anda telah berhasil diperbarui.', 'Data Pribadi')
+  } catch (err) {
+    const msg = extractApiError(err, 'Gagal memperbarui profil. Endpoint update profil belum tersedia atau data tidak valid.')
+    editErrorMessage.value = msg
+    triggerToast('Gagal Menyimpan Perubahan', msg, 'Error')
+  } finally {
+    isSavingProfile.value = false
   }
-  isEditModalOpen.value = false
-  triggerToast('Perubahan Berhasil Disimpan!', 'Data pribadi akun Anda telah berhasil diperbarui.', 'Data Pribadi')
 }
 
 // Buka Modal Keamanan
 const openSecurityModal = () => {
+  securityErrorMessage.value = ''
   passwordForm.value = { passwordLama: '', passwordBaru: '', konfirmasiPassword: '' }
   isSecurityModalOpen.value = true
 }
 
-// Simpan Sandi Baru
-const saveSecurity = () => {
+// Simpan Sandi Baru ke backend
+const saveSecurity = async () => {
+  if (isSavingSecurity.value) return
+
   if (!passwordForm.value.passwordLama || !passwordForm.value.passwordBaru) {
-    alert('Harap isi kata sandi dengan lengkap!')
+    securityErrorMessage.value = 'Harap isi kata sandi dengan lengkap!'
     return
   }
   if (passwordForm.value.passwordBaru !== passwordForm.value.konfirmasiPassword) {
-    alert('Konfirmasi kata sandi tidak cocok!')
+    securityErrorMessage.value = 'Konfirmasi kata sandi tidak cocok!'
     return
   }
-  isSecurityModalOpen.value = false
-  triggerToast('Perubahan Berhasil Disimpan!', 'Kata sandi akun Anda telah berhasil diperbarui.', 'Keamanan')
+
+  securityErrorMessage.value = ''
+  isSavingSecurity.value = true
+
+  try {
+    const res = await api.put('/me/password', {
+      current_password: passwordForm.value.passwordLama,
+      password: passwordForm.value.passwordBaru,
+      password_confirmation: passwordForm.value.konfirmasiPassword,
+    })
+    isSecurityModalOpen.value = false
+    triggerToast('Perubahan Berhasil Disimpan!', res.data?.message || 'Kata sandi akun Anda telah berhasil diperbarui.', 'Keamanan')
+  } catch (err) {
+    const msg = extractApiError(err, 'Gagal memperbarui kata sandi.')
+    securityErrorMessage.value = msg
+    triggerToast('Gagal Mengubah Sandi', msg, 'Error')
+  } finally {
+    isSavingSecurity.value = false
+  }
 }
 
 // Hubungi Bantuan Klinik
@@ -549,8 +706,8 @@ const handleCallClinic = () => {
                   v-model="editForm.nik"
                   type="text"
                   maxlength="16"
-                  required
-                  class="w-full p-2.5 rounded-[10px] border border-[#E5D7DF] bg-[#FFF7FA] text-[#1F1A1D] font-medium outline-none focus:border-[#6D314F]"
+                  readonly
+                  class="w-full p-2.5 rounded-[10px] border border-[#E5D7DF] bg-[#FFF7FA] text-[#1F1A1D] font-medium outline-none focus:border-[#6D314F] opacity-75 cursor-not-allowed"
                 />
               </div>
 
@@ -594,12 +751,15 @@ const handleCallClinic = () => {
                 ></textarea>
               </div>
 
+              <p v-if="editErrorMessage" class="text-[11.5px] font-bold text-[#DC2626] m-0">{{ editErrorMessage }}</p>
+
               <div class="flex gap-2 mt-2">
                 <button
                   type="submit"
-                  class="flex-1 bg-[#6D314F] text-white py-2.5 rounded-[10px] font-bold text-[13px] hover:bg-[#55233C] cursor-pointer border-0"
+                  :disabled="isSavingProfile"
+                  class="flex-1 bg-[#6D314F] text-white py-2.5 rounded-[10px] font-bold text-[13px] hover:bg-[#55233C] cursor-pointer border-0 disabled:opacity-70 disabled:cursor-not-allowed"
                 >
-                  Simpan Perubahan
+                  {{ isSavingProfile ? 'Menyimpan...' : 'Simpan Perubahan' }}
                 </button>
                 <button
                   type="button"
@@ -677,12 +837,15 @@ const handleCallClinic = () => {
                 />
               </div>
 
+              <p v-if="securityErrorMessage" class="text-[11.5px] font-bold text-[#DC2626] m-0">{{ securityErrorMessage }}</p>
+
               <div class="flex gap-2 mt-2">
                 <button
                   type="submit"
-                  class="flex-1 bg-[#6D314F] text-white py-2.5 rounded-[10px] font-bold text-[13px] hover:bg-[#55233C] cursor-pointer border-0"
+                  :disabled="isSavingSecurity"
+                  class="flex-1 bg-[#6D314F] text-white py-2.5 rounded-[10px] font-bold text-[13px] hover:bg-[#55233C] cursor-pointer border-0 disabled:opacity-70 disabled:cursor-not-allowed"
                 >
-                  Ubah Kata Sandi
+                  {{ isSavingSecurity ? 'Menyimpan...' : 'Ubah Kata Sandi' }}
                 </button>
                 <button
                   type="button"

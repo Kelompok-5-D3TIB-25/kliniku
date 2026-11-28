@@ -1,6 +1,7 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import api from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
@@ -8,12 +9,35 @@ const router = useRouter()
 const showLogoutModal = ref(false)
 const logoLoadError = ref(false)
 
+// Format tanggal hari ini (Indonesia)
+const formatTodayIndo = () => {
+  return new Date().toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+}
+
+const getTodayDateStr = () => {
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+const getIndonesianDayName = () => {
+  const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
+  return days[new Date().getDay()] || ''
+}
+
 // Data Admin Aktif
 const adminUser = ref({
-  nama: 'Siti Rahmawati',
+  nama: 'Admin Loket',
   role: 'Admin Loket',
   statusLoket: 'Online',
-  tanggalHariIni: 'Kamis, 24 Oktober 2024'
+  tanggalHariIni: formatTodayIndo()
 })
 
 // Search & Filter State
@@ -21,262 +45,149 @@ const searchQuery = ref('')
 const activeMenu = ref('beranda') // beranda, pendaftaran, jadwal, laporan
 const selectedStatusTab = ref('semua') // semua, menunggu, dipanggil, selesai, dilewati
 
-// Statistik Ringkasan Hari Ini
-const stats = ref({
-  totalPasien: 45,
-  antreanMenunggu: 12,
-  pasienSelesai: 30,
-  dokterPraktik: 4
+// Data Antrean di Loket dari API
+const queueList = ref([])
+const activeDoctorsCount = ref(0)
+const isLoadingQueue = ref(false)
+const isActionLoading = ref(false)
+const isLoggingOut = ref(false)
+
+// Statistik Ringkasan Hari Ini (Dihitung dari API /loket/antrean-hari-ini & /booking/dokter)
+const stats = computed(() => {
+  const totalPasien = queueList.value.length
+  const antreanMenunggu = queueList.value.filter(
+    (q) => q.rawStatus === 'menunggu' || q.rawStatus === 'menunggu_checkin'
+  ).length
+  const pasienSelesai = queueList.value.filter((q) => q.rawStatus === 'selesai').length
+  const pasienBatal = queueList.value.filter((q) => q.rawStatus === 'batal').length
+  const dokterSet = new Set(queueList.value.map((q) => q.dokter).filter((d) => d && d !== '-'))
+  const dokterPraktik = activeDoctorsCount.value > 0 ? activeDoctorsCount.value : dokterSet.size
+
+  return {
+    totalPasien,
+    antreanMenunggu,
+    pasienSelesai,
+    pasienBatal,
+    dokterPraktik,
+  }
 })
 
-// Data Antrean di Loket
-const queueList = ref([
-  {
-    id: 'ant-023',
-    jam: '08:30 WIB',
-    noTiket: 'A-023',
-    nama: 'Clarissa Putri',
-    nik: '3175085409890002',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Umum',
-    dokter: 'dr. Sarah Amanda, Sp.PD',
-    status: 'Sedang Dipanggil',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-020',
-    jam: '08:40 WIB',
-    noTiket: 'A-020',
-    nama: 'Bambang Sutrisno',
-    nik: '3174021204620003',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Jantung & Pembuluh',
-    dokter: 'dr. Farhan Malik, Sp.JP',
-    status: 'Menunggu',
-    panggilanKe: 0
-  },
-  {
-    id: 'ant-004',
-    jam: '08:42 WIB',
-    noTiket: 'B-004',
-    nama: 'Kayla Nadira',
-    nik: '3174092215080002',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Spesialis Anak',
-    dokter: 'dr. Hendra Wijaya, Sp.A',
-    status: 'Menunggu',
-    panggilanKe: 0
-  },
-  {
-    id: 'ant-021',
-    jam: '08:45 WIB',
-    noTiket: 'A-021',
-    nama: 'Ratna Dewi',
-    nik: '3275016208920005',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Gigi & Mulut',
-    dokter: 'drg. Rina Permata, Sp.Ort',
-    status: 'Menunggu',
-    panggilanKe: 0
-  },
-  {
-    id: 'ant-019',
-    jam: '08:35 WIB',
-    noTiket: 'A-019',
-    nama: 'Siti Rahmawati',
-    nik: '3175084902810001',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Penyakit Dalam',
-    dokter: 'dr. Sarah Amanda, Sp.PD',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-018',
-    jam: '08:22 WIB',
-    noTiket: 'A-018',
-    nama: 'Marlina Sari',
-    nik: '3173045610880007',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Kandungan',
-    dokter: 'dr. Nurul Hidayati, Sp.OG',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-003',
-    jam: '08:10 WIB',
-    noTiket: 'B-003',
-    nama: 'Alif Pratama',
-    nik: '3175021903180004',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Spesialis Anak',
-    dokter: 'dr. Hendra Wijaya, Sp.A',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-014',
-    jam: '07:55 WIB',
-    noTiket: 'A-014',
-    nama: 'Budi Santoso',
-    nik: '3171012304770002',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Umum',
-    dokter: 'dr. Hendra Wijaya',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-013',
-    jam: '07:50 WIB',
-    noTiket: 'A-013',
-    nama: 'Rina Wati',
-    nik: '3172054109850006',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Gigi & Mulut',
-    dokter: 'drg. Rina Permata, Sp.Ort',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-002',
-    jam: '07:45 WIB',
-    noTiket: 'B-002',
-    nama: 'Dimas Arya',
-    nik: '3175081206190001',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Spesialis Anak',
-    dokter: 'dr. Hendra Wijaya, Sp.A',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-011',
-    jam: '07:35 WIB',
-    noTiket: 'A-011',
-    nama: 'Sri Wahyuni',
-    nik: '3174086302820008',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Kandungan',
-    dokter: 'dr. Nurul Hidayati, Sp.OG',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-010',
-    jam: '07:30 WIB',
-    noTiket: 'A-010',
-    nama: 'Hendra Saputra',
-    nik: '3171052109800003',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Jantung & Pembuluh',
-    dokter: 'dr. Farhan Malik, Sp.JP',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-001',
-    jam: '07:25 WIB',
-    noTiket: 'B-001',
-    nama: 'Cika Ramadhani',
-    nik: '3175025501170002',
-    metodeDaftar: 'Online',
-    tipePembayaran: 'Pendaftaran Online',
-    poli: 'Poli Spesialis Anak',
-    dokter: 'dr. Hendra Wijaya, Sp.A',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  // Pasien Walk-in
-  {
-    id: 'ant-022',
-    jam: '08:48 WIB',
-    noTiket: 'A-022',
-    nama: 'Ahmad Fauzi',
-    nik: '3171092301850004',
-    metodeDaftar: 'Walk-in',
-    tipePembayaran: 'Pasien Walk-in',
-    poli: 'Poli Umum',
-    dokter: 'dr. Hendra Wijaya',
-    status: 'Menunggu',
-    panggilanKe: 0
-  },
-  {
-    id: 'ant-017',
-    jam: '08:15 WIB',
-    noTiket: 'A-017',
-    nama: 'Hendra Gunawan',
-    nik: '3172081105750003',
-    metodeDaftar: 'Walk-in',
-    tipePembayaran: 'Pasien Walk-in',
-    poli: 'Poli Umum',
-    dokter: 'dr. Hendra Wijaya',
-    status: 'Selesai',
-    panggilanKe: 1
-  },
-  {
-    id: 'ant-016',
-    jam: '08:05 WIB',
-    noTiket: 'A-016',
-    nama: 'Joko Widodo Santoso',
-    nik: '3171032107690001',
-    metodeDaftar: 'Walk-in',
-    tipePembayaran: 'Pasien Walk-in',
-    poli: 'Poli Mata',
-    dokter: 'dr. Anita Kusuma, Sp.M',
-    status: 'Dilewati',
-    panggilanKe: 3
-  },
-  {
-    id: 'ant-015',
-    jam: '08:00 WIB',
-    noTiket: 'A-015',
-    nama: 'Eka Yuliana',
-    nik: '3174056209840008',
-    metodeDaftar: 'Walk-in',
-    tipePembayaran: 'Pasien Walk-in',
-    poli: 'Poli Penyakit Dalam',
-    dokter: 'dr. Sarah Amanda, Sp.PD',
-    status: 'Dilewati',
-    panggilanKe: 3
-  },
-  {
-    id: 'ant-012',
-    jam: '07:40 WIB',
-    noTiket: 'A-012',
-    nama: 'Agus Priyono',
-    nik: '3173091508710004',
-    metodeDaftar: 'Walk-in',
-    tipePembayaran: 'Pasien Walk-in',
-    poli: 'Poli Penyakit Dalam',
-    dokter: 'dr. Sarah Amanda, Sp.PD',
-    status: 'Selesai',
-    panggilanKe: 1
+// Helper status backend ke label UI
+const mapStatusLabel = (status) => {
+  switch (status) {
+    case 'dipanggil':
+      return 'Sedang Dipanggil'
+    case 'sedang_diperiksa':
+      return 'Sedang Diperiksa'
+    case 'selesai':
+      return 'Selesai'
+    case 'dilewati':
+      return 'Dilewati'
+    case 'batal':
+      return 'Dibatalkan'
+    case 'menunggu_checkin':
+      return 'Menunggu Check-in'
+    case 'menunggu':
+    default:
+      return 'Menunggu'
   }
-])
+}
+
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
+}
+
+// Muat profil admin dari GET /me
+const fetchAdminProfile = async () => {
+  try {
+    const res = await api.get('/me')
+    const me = res.data?.data
+    if (me) {
+      adminUser.value = {
+        ...adminUser.value,
+        nama: me.user_nama || 'Admin Loket',
+        role: me.profile?.jabatan || 'Admin Loket',
+      }
+    }
+  } catch (err) {
+    console.warn('Gagal mengambil profil admin dari /me:', err)
+  }
+}
+
+// Muat daftar antrean loket hari ini + jumlah dokter praktik + ringkasan laporan hari ini
+const fetchDashboardData = async () => {
+  isLoadingQueue.value = true
+  try {
+    const todayStr = getTodayDateStr()
+    const [queueRes, dokterRes] = await Promise.all([
+      api.get('/loket/antrean-hari-ini'),
+      api.get('/booking/dokter').catch(() => null),
+      api.get('/admin/laporan-kunjungan', {
+        params: { tanggal_mulai: todayStr, tanggal_selesai: todayStr },
+      }).catch(() => null),
+    ])
+
+    const rawAntreans = Array.isArray(queueRes.data?.data?.antrean)
+      ? queueRes.data.data.antrean
+      : []
+
+    queueList.value = rawAntreans.map((a) => {
+      const jamRaw = a.waktu_checkin || a.waktu_panggil || ''
+      return {
+        id: a.antrean_id,
+        jam: jamRaw ? `${String(jamRaw).slice(0, 5)} WIB` : '-',
+        noTiket: a.antrean_nomor || '-',
+        qrCode: a.antrean_qr_code || '',
+        nama: a.pasien?.nama || 'Pasien Walk-in',
+        norm: a.pasien?.norm || '-',
+        nik: a.pasien?.nik || '-',
+        metodeDaftar: a.antrean_jenis === 'walkin' ? 'Walk-in' : 'Online',
+        tipePembayaran: a.antrean_jenis === 'walkin' ? 'Pasien Walk-in' : 'Pendaftaran Online',
+        poli: a.poli?.poli_nama || '-',
+        dokter: a.dokter?.nama || '-',
+        rawStatus: a.antrean_status,
+        status: mapStatusLabel(a.antrean_status),
+        panggilanKe: a.antrean_panggilan_ke || 0,
+      }
+    })
+
+    // Hitung dokter praktik hari ini dari jadwal aktif hari ini
+    const rawDokters = Array.isArray(dokterRes?.data?.data) ? dokterRes.data.data : []
+    if (rawDokters.length > 0) {
+      const todayName = getIndonesianDayName().toLowerCase()
+      const practicing = rawDokters.filter((d) =>
+        Array.isArray(d.jadwal) &&
+        d.jadwal.some(
+          (j) =>
+            String(j.hari_nama || '').toLowerCase() === todayName &&
+            j.status === 'aktif'
+        )
+      )
+      activeDoctorsCount.value = practicing.length > 0 ? practicing.length : rawDokters.length
+    }
+  } catch (err) {
+    triggerToast('Gagal Memuat Data', extractApiError(err, 'Tidak dapat memuat antrean loket hari ini.'), 'Error', 'warning')
+  } finally {
+    isLoadingQueue.value = false
+  }
+}
 
 // Pasien yang Sedang Dipanggil Aktif
 const activeCallingPatient = computed(() => {
-  return queueList.value.find(q => q.status === 'Sedang Dipanggil') || null
+  return queueList.value.find(q => q.rawStatus === 'dipanggil') || null
 })
 
 // Antrean Berikutnya yang Siap Dipanggil (Status Menunggu, mengutamakan pendaftaran online)
 const nextWaitingPatient = computed(() => {
-  const waitingList = queueList.value.filter(q => q.status === 'Menunggu')
-  // Prioritaskan yang daftar online terlebih dahulu
+  const waitingList = queueList.value.filter(
+    q => q.rawStatus === 'menunggu' || q.rawStatus === 'menunggu_checkin'
+  )
   const onlineWaiting = waitingList.find(q => q.metodeDaftar !== 'Walk-in')
   if (onlineWaiting) return onlineWaiting
   return waitingList.find(q => q.metodeDaftar === 'Walk-in') || null
@@ -285,28 +196,42 @@ const nextWaitingPatient = computed(() => {
 // Tab Filter Antrean dengan Jumlah Real-time
 const filterTabs = computed(() => [
   { key: 'semua', label: 'Semua', count: queueList.value.length },
-  { key: 'menunggu', label: 'Menunggu', count: queueList.value.filter(q => q.status === 'Menunggu').length },
-  { key: 'dipanggil', label: 'Dipanggil', count: queueList.value.filter(q => q.status === 'Sedang Dipanggil').length },
-  { key: 'selesai', label: 'Selesai', count: queueList.value.filter(q => q.status === 'Selesai' || q.status === 'Terverifikasi').length },
-  { key: 'dilewati', label: 'Dilewati', count: queueList.value.filter(q => q.status === 'Dilewati').length }
+  {
+    key: 'menunggu',
+    label: 'Menunggu',
+    count: queueList.value.filter(q => q.rawStatus === 'menunggu' || q.rawStatus === 'menunggu_checkin').length
+  },
+  {
+    key: 'dipanggil',
+    label: 'Dipanggil',
+    count: queueList.value.filter(q => q.rawStatus === 'dipanggil' || q.rawStatus === 'sedang_diperiksa').length
+  },
+  {
+    key: 'selesai',
+    label: 'Selesai',
+    count: queueList.value.filter(q => q.rawStatus === 'selesai').length
+  },
+  {
+    key: 'dilewati',
+    label: 'Dilewati',
+    count: queueList.value.filter(q => q.rawStatus === 'dilewati').length
+  }
 ])
 
 // Filter Antrean berdasarkan Tab, Pencarian, & Prioritas Online (Walk-in di urutan terakhir)
 const filteredQueue = computed(() => {
   let list = [...queueList.value]
 
-  // Filter berdasarkan Tab Aktif
   if (selectedStatusTab.value === 'menunggu') {
-    list = list.filter(q => q.status === 'Menunggu')
+    list = list.filter(q => q.rawStatus === 'menunggu' || q.rawStatus === 'menunggu_checkin')
   } else if (selectedStatusTab.value === 'dipanggil') {
-    list = list.filter(q => q.status === 'Sedang Dipanggil')
+    list = list.filter(q => q.rawStatus === 'dipanggil' || q.rawStatus === 'sedang_diperiksa')
   } else if (selectedStatusTab.value === 'selesai') {
-    list = list.filter(q => q.status === 'Selesai' || q.status === 'Terverifikasi')
+    list = list.filter(q => q.rawStatus === 'selesai')
   } else if (selectedStatusTab.value === 'dilewati') {
-    list = list.filter(q => q.status === 'Dilewati')
+    list = list.filter(q => q.rawStatus === 'dilewati')
   }
 
-  // Filter berdasarkan input pencarian
   if (searchQuery.value.trim()) {
     const q = searchQuery.value.toLowerCase()
     list = list.filter(item => {
@@ -315,48 +240,40 @@ const filteredQueue = computed(() => {
         item.nama.toLowerCase().includes(q) ||
         item.noTiket.toLowerCase().includes(q) ||
         item.nik.toLowerCase().includes(q) ||
+        (item.norm && item.norm.toLowerCase().includes(q)) ||
         item.poli.toLowerCase().includes(q) ||
         metode.includes(q)
       )
     })
   }
 
-  // Ranking Status:
-  const getStatusRank = (status) => {
-    if (status === 'Sedang Dipanggil') return 1
-    if (status === 'Menunggu') return 2
-    if (status === 'Dilewati') return 3
-    if (status === 'Selesai' || status === 'Terverifikasi') return 4
+  const getStatusRank = (rawStatus) => {
+    if (rawStatus === 'dipanggil' || rawStatus === 'sedang_diperiksa') return 1
+    if (rawStatus === 'menunggu' || rawStatus === 'menunggu_checkin') return 2
+    if (rawStatus === 'dilewati') return 3
+    if (rawStatus === 'selesai') return 4
     return 5
   }
 
-
   return list.sort((a, b) => {
-    const rankA = getStatusRank(a.status)
-    const rankB = getStatusRank(b.status)
+    const rankA = getStatusRank(a.rawStatus)
+    const rankB = getStatusRank(b.rawStatus)
+    if (rankA !== rankB) return rankA - rankB
 
-    // Urutkan berdasarkan status: yang belum dipanggil di atas, selesai di paling bawah
-    if (rankA !== rankB) {
-      return rankA - rankB
-    }
-
-    // Jika status sama, prioritaskan metode pendaftaran: Online di atas, Walk-in di bawah
     const aIsWalkin = a.metodeDaftar === 'Walk-in'
     const bIsWalkin = b.metodeDaftar === 'Walk-in'
-
     if (!aIsWalkin && bIsWalkin) return -1
     if (aIsWalkin && !bIsWalkin) return 1
-
     return 0
   })
 })
 
 // Fungsi Bunyi Audio Panggilan
-const playAnnouncement = (noTiket, nama, panggilanKe) => {
+const playAnnouncement = (noTiket, nama, ttsText) => {
   if ('speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel()
-      const text = `Nomor antrean, ${noTiket}, atas nama ${nama}, silakan menuju ke Loket `
+      const text = ttsText || `Nomor antrean, ${noTiket}, atas nama ${nama}, silakan menuju ke Loket`
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.lang = 'id-ID'
       utterance.rate = 0.95
@@ -402,193 +319,115 @@ const cancelSkip = () => {
   skipTargetPatient.value = null
 }
 
-const confirmSkip = () => {
-  if (!skipTargetPatient.value) return
+// Aksi Lewati Pasien -> POST /loket/antrean/{id}/lewati
+const confirmSkip = async () => {
+  if (!skipTargetPatient.value || isActionLoading.value) return
   const item = skipTargetPatient.value
-  item.status = 'Dilewati'
-  stats.value.antreanMenunggu = Math.max(0, stats.value.antreanMenunggu - 1)
-  showSkipModal.value = false
-  triggerToast(
-    'Antrean Pasien Dilewati',
-    `Nomor antrean ${item.noTiket} (${item.nama}) telah ditandai dilewati (hangus).`,
-    'Dilewati',
-    'warning'
-  )
-  skipTargetPatient.value = null
-}
+  isActionLoading.value = true
 
-// Helper: Sinkronkan Panggilan ke Tampilan Layar TV Ruang Tunggu
-const broadcastCallingQueue = (item, loket = 'Loket') => {
-  if (!item) return
-  const callData = {
-    noTiket: item.noTiket || item.noAntrean || 'A-023',
-    nama: item.nama || 'Pasien',
-    poli: item.poli || 'Poli Umum',
-    loket: loket,
-    lokasi: 'POLIKLINIK 1 • LT. 1',
-    panggilanKe: item.panggilanKe || 1,
-    timestamp: Date.now()
-  }
   try {
-    localStorage.setItem('kliniku_calling_queue', JSON.stringify(callData))
-    window.dispatchEvent(new Event('storage'))
-  } catch (e) {
-    console.warn('Gagal sinkronisasi TV:', e)
+    const res = await api.post(`/loket/antrean/${item.id}/lewati`)
+    showSkipModal.value = false
+    skipTargetPatient.value = null
+    await fetchDashboardData()
+    triggerToast(
+      'Antrean Pasien Dilewati',
+      res.data?.message || `Nomor antrean ${item.noTiket} (${item.nama}) telah dilewati.`,
+      'Dilewati',
+      'warning'
+    )
+  } catch (err) {
+    triggerToast('Gagal Melewati Antrean', extractApiError(err, 'Tidak dapat melewati antrean pasien.'), 'Error', 'warning')
+  } finally {
+    isActionLoading.value = false
   }
 }
 
-// Aksi Panggil Ulang Pasien dari Card Pemanggilan Aktif
-const panggilUlangAktif = () => {
-  if (!activeCallingPatient.value) return
+// Aksi Panggil Ulang Pasien dari Card Pemanggilan Aktif -> POST /loket/antrean/{id}/panggil-ulang
+const panggilUlangAktif = async () => {
+  if (!activeCallingPatient.value || isActionLoading.value) return
   const p = activeCallingPatient.value
-  p.panggilanKe = (p.panggilanKe || 1) + 1
-  playAnnouncement(p.noTiket, p.nama, p.panggilanKe)
-  broadcastCallingQueue(p)
-  triggerToast(
-    'Panggilan Ulang Pasien',
-    `Memanggil ulang ${p.nama} (${p.noTiket}) menuju Loket (Panggilan ke-${p.panggilanKe} dari maks. 3x).`,
-    'Panggilan Ulang'
-  )
-}
-
-// Aksi Panggil Pasien dari Tabel
-const panggilAntrean = (item) => {
-  queueList.value.forEach(q => {
-    if (q.status === 'Sedang Dipanggil' && q.id !== item.id) {
-      q.status = 'Menunggu'
-    }
-  })
-  item.status = 'Sedang Dipanggil'
-  item.panggilanKe = (item.panggilanKe || 0) + 1
-  playAnnouncement(item.noTiket, item.nama, item.panggilanKe)
-  broadcastCallingQueue(item)
-  triggerToast(
-    'Memanggil Pasien Antrean',
-    `Nomor antrean ${item.noTiket} atas nama ${item.nama} dipanggil menuju Loket.`,
-    'Panggilan Loket'
-  )
-}
-
-// Aksi Panggil Ulang dari Baris Tabel (Dilewati / Lainnya)
-const panggilUlangRow = (item) => {
-  queueList.value.forEach(q => {
-    if (q.status === 'Sedang Dipanggil' && q.id !== item.id) {
-      q.status = 'Menunggu'
-    }
-  })
-  item.status = 'Sedang Dipanggil'
-  item.panggilanKe = (item.panggilanKe || 1) + 1
-  playAnnouncement(item.noTiket, item.nama, item.panggilanKe)
-  broadcastCallingQueue(item)
-  triggerToast(
-    'Panggilan Ulang Pasien',
-    `Memanggil ulang ${item.nama} (${item.noTiket}) menuju Loket (Panggilan ke-${item.panggilanKe}).`,
-    'Panggilan Ulang'
-  )
-}
-
-// Helper: Sinkronisasi Status Selesai ke LocalStorage & Sisi Pasien
-const markPatientCompleted = (patient) => {
-  if (!patient) return
-  patient.status = 'Selesai'
+  isActionLoading.value = true
 
   try {
-    // 1. Simpan tiket ke daftar tiket yang sudah selesai
-    const completedTickets = JSON.parse(localStorage.getItem('kliniku_completed_tickets') || '[]')
-    if (!completedTickets.includes(patient.noTiket)) {
-      completedTickets.push(patient.noTiket)
-      localStorage.setItem('kliniku_completed_tickets', JSON.stringify(completedTickets))
-    }
-
-    // 2. Simpan status spesifik per nomor tiket
-    localStorage.setItem(`kliniku_queue_status_${patient.noTiket}`, 'Selesai')
-
-    // 3. Update status di array kliniku_bookings jika pasien ini daftar online
-    const now = new Date()
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    const savedBookings = JSON.parse(localStorage.getItem('kliniku_bookings') || '[]')
-    let bookingUpdated = false
-    savedBookings.forEach(b => {
-      if (b.nomorAntrean === patient.noTiket || b.pasienNama === patient.nama) {
-        b.status = 'Selesai'
-        b.tanggalSelesai = todayStr
-        b.selesaiPada = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
-        bookingUpdated = true
-      }
-    })
-    if (bookingUpdated) {
-      localStorage.setItem('kliniku_bookings', JSON.stringify(savedBookings))
-    }
-
-    // 4. Update flag antrean aktif selesai untuk sesi pasien saat ini beserta tanggal
-    localStorage.setItem('kliniku_active_queue_completed', 'true')
-    localStorage.setItem('kliniku_last_completed_ticket', patient.noTiket)
-    localStorage.setItem('kliniku_last_completed_patient', patient.nama)
-    localStorage.setItem('kliniku_last_completed_date', todayStr)
-
-    // 5. Tambahkan ke riwayat kunjungan selesai di sisi pasien
-    const completedVisits = JSON.parse(localStorage.getItem('kliniku_completed_visits') || '[]')
-    const existsVisit = completedVisits.some(v => v.noAntrean === patient.noTiket)
-    if (!existsVisit) {
-      completedVisits.unshift({
-        id: `vis-${Date.now()}`,
-        tanggal: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
-        status: 'Selesai',
-        poli: patient.poli || 'Poli Umum',
-        dokter: patient.dokter || 'dr. Sarah Amanda, Sp.PD',
-        diagnosa: 'Pemeriksaan Selesai & Terverifikasi',
-        noRm: `RM-2026-${patient.noTiket ? patient.noTiket.replace(/[^0-9]/g, '') : '010'}`,
-        keluhan: 'Pemeriksaan dan konsultasi poliklinik telah selesai dilaksanakan.',
-        tandaVital: {
-          tekananDarah: '120/80 mmHg',
-          nadi: '78 x/menit',
-          suhu: '36.6 °C',
-          beratBadan: '56 kg'
-        },
-        diagnosaDetail: [
-          { kode: 'Z00.0', nama: 'General medical examination (Konsultasi Selesai)' }
-        ],
-        tindakan: ['Pemeriksaan klinis dan verifikasi loket selesai'],
-        resepObat: [],
-        catatanDokter: 'Pelayanan telah selesai. Pasien dapat melanjutkan aktivitas normal.'
-      })
-      localStorage.setItem('kliniku_completed_visits', JSON.stringify(completedVisits))
-    }
-
-    // 6. Broadcast event agar tab Pasien terupdate secara instan real-time
-    window.dispatchEvent(new Event('storage'))
-  } catch (e) {
-    console.warn('Gagal sinkronisasi status selesai:', e)
+    const res = await api.post(`/loket/antrean/${p.id}/panggil-ulang`)
+    const resData = res.data?.data || {}
+    playAnnouncement(p.noTiket, p.nama, resData.teks_tts)
+    await fetchDashboardData()
+    triggerToast(
+      'Panggilan Ulang Pasien',
+      res.data?.message || `Memanggil ulang ${p.nama} (${p.noTiket}).`,
+      'Panggilan Ulang'
+    )
+  } catch (err) {
+    triggerToast('Gagal Panggil Ulang', extractApiError(err, 'Gagal melakukan panggilan ulang antrean.'), 'Error', 'warning')
+  } finally {
+    isActionLoading.value = false
   }
 }
 
-// Aksi Verifikasi Hadir (Pasien Datang ke Loket)
-const verifikasiHadir = (item) => {
-  if (!item) return
-  markPatientCompleted(item)
-  stats.value.antreanMenunggu = Math.max(0, stats.value.antreanMenunggu - 1)
-  stats.value.pasienSelesai += 1
-  triggerToast(
-    'Verifikasi Kehadiran Berhasil',
-    `Kehadiran ${item.nama} (${item.noTiket}) berhasil diverifikasi di Loket! Pasien siap diarahkan ke ${item.poli}.`,
-    'Kehadiran'
-  )
+// Aksi Panggil Pasien dari Tabel -> POST /loket/antrean/{id}/panggil
+const panggilAntrean = async (item) => {
+  if (!item || isActionLoading.value) return
+  isActionLoading.value = true
+
+  try {
+    const res = await api.post(`/loket/antrean/${item.id}/panggil`)
+    const resData = res.data?.data || {}
+    playAnnouncement(item.noTiket, item.nama, resData.teks_tts)
+    await fetchDashboardData()
+    triggerToast(
+      'Memanggil Pasien Antrean',
+      res.data?.message || `Nomor antrean ${item.noTiket} atas nama ${item.nama} dipanggil.`,
+      'Panggilan Loket'
+    )
+  } catch (err) {
+    triggerToast('Gagal Memanggil Pasien', extractApiError(err, 'Gagal memanggil antrean pasien.'), 'Error', 'warning')
+  } finally {
+    isActionLoading.value = false
+  }
 }
 
-// Aksi Selesaikan Pelayanan Langsung dari Admin
-const selesaikanPelayanan = (patient) => {
-  if (!patient) return
-  const prevStatus = patient.status
-  markPatientCompleted(patient)
-  if (prevStatus === 'Menunggu') {
-    stats.value.antreanMenunggu = Math.max(0, stats.value.antreanMenunggu - 1)
+// Aksi Panggil Ulang dari Baris Tabel -> POST /loket/antrean/{id}/panggil-ulang
+const panggilUlangRow = async (item) => {
+  if (!item || isActionLoading.value) return
+  isActionLoading.value = true
+
+  try {
+    const res = await api.post(`/loket/antrean/${item.id}/panggil-ulang`)
+    const resData = res.data?.data || {}
+    playAnnouncement(item.noTiket, item.nama, resData.teks_tts)
+    await fetchDashboardData()
+    triggerToast(
+      'Panggilan Ulang Pasien',
+      res.data?.message || `Memanggil ulang ${item.nama} (${item.noTiket}).`,
+      'Panggilan Ulang'
+    )
+  } catch (err) {
+    triggerToast('Gagal Panggil Ulang', extractApiError(err, 'Gagal melakukan panggilan ulang.'), 'Error', 'warning')
+  } finally {
+    isActionLoading.value = false
   }
-  stats.value.pasienSelesai += 1
-  triggerToast(
-    'Pelayanan Pasien Selesai!',
-    `Nomor antrean ${patient.noTiket} (${patient.nama}) telah dinyatakan Selesai. Antrean di sisi pasien otomatis ditandai Selesai.`,
-    'Selesai'
-  )
+}
+
+// Aksi Layani Pasien (Ubah status menjadi sedang_diperiksa) -> POST /loket/antrean/{id}/layani
+const selesaikanPelayanan = async (patient) => {
+  if (!patient || isActionLoading.value) return
+  isActionLoading.value = true
+
+  try {
+    const res = await api.post(`/loket/antrean/${patient.id}/layani`)
+    await fetchDashboardData()
+    triggerToast(
+      'Pasien Masuk Ruang Periksa',
+      res.data?.message || `Antrean ${patient.noTiket} (${patient.nama}) sedang dalam pemeriksaan dokter.`,
+      'Sedang Diperiksa'
+    )
+  } catch (err) {
+    triggerToast('Gagal Memperbarui Status', extractApiError(err, 'Gagal memperbarui status layanan antrean.'), 'Error', 'warning')
+  } finally {
+    isActionLoading.value = false
+  }
 }
 
 // Aksi Lewati Pasien
@@ -596,30 +435,16 @@ const lewatiPasien = (item) => {
   openSkipModal(item)
 }
 
-// Aksi Panggil Berikutnya
-const panggilBerikutnya = () => {
+// Aksi Panggil Berikutnya -> POST /loket/antrean/{id}/panggil
+const panggilBerikutnya = async () => {
   if (!nextWaitingPatient.value) {
     triggerToast('Antrean Selesai', 'Tidak ada antrean menunggu berikutnya di loket!', 'Info', 'warning')
     return
   }
-  const next = nextWaitingPatient.value
-  // Selesaikan yang sedang dipanggil jika ada
-  if (activeCallingPatient.value) {
-    markPatientCompleted(activeCallingPatient.value)
-    stats.value.pasienSelesai += 1
-  }
-  next.status = 'Sedang Dipanggil'
-  next.panggilanKe = 1
-  playAnnouncement(next.noTiket, next.nama, next.panggilanKe)
-  broadcastCallingQueue(next)
-  triggerToast(
-    'Panggilan Berikutnya',
-    `Nomor antrean ${next.noTiket} atas nama ${next.nama} dipanggil menuju Loket.`,
-    'Panggilan Berikutnya'
-  )
+  await panggilAntrean(nextWaitingPatient.value)
 }
 
-// Aksi Lihat Detail Pasien Selesai
+// Aksi Lihat Detail Pasien
 const selectedDetail = ref(null)
 const showDetailModal = ref(false)
 const lihatDetail = (item) => {
@@ -627,203 +452,126 @@ const lihatDetail = (item) => {
   showDetailModal.value = true
 }
 
-// State & Fungsi Card Verifikasi Kehadiran (Scan QR & Input Manual di Dashboard Beranda)
-const attendanceCode = ref('A-023')
+// State & Fungsi Card Verifikasi Kehadiran (Check-in QR & Input Manual -> POST /loket/checkin-qr)
+const attendanceCode = ref('')
 const isScanningAttendance = ref(false)
 const attendanceError = ref('')
 const verifiedAttendancePatient = ref(null)
 
-const verifikasiKehadiran = (codeToVerify) => {
-  const code = (codeToVerify || attendanceCode.value || '').trim().toUpperCase()
-  if (!code) {
-    attendanceError.value = 'Harap masukkan nomor antrean atau kode booking pasien!'
+const verifikasiKehadiran = async (codeToVerify) => {
+  if (isScanningAttendance.value) return
+
+  const rawInput = (codeToVerify || attendanceCode.value || '').trim()
+  if (!rawInput) {
+    attendanceError.value = 'Harap masukkan kode QR e-tiket atau nomor antrean pasien!'
     return
   }
 
   attendanceError.value = ''
-
-  // Cari pasien di queueList berdasarkan noTiket (case-insensitive)
-  let patient = queueList.value.find(q => q.noTiket.toUpperCase() === code)
-
-  // Cek juga dari kliniku_bookings jika pasien mendaftar online
-  if (!patient) {
-    try {
-      const savedBookings = JSON.parse(localStorage.getItem('kliniku_bookings') || '[]')
-      const foundB = savedBookings.find(b => b.nomorAntrean && b.nomorAntrean.toUpperCase() === code)
-      if (foundB) {
-        patient = {
-          id: `ant-${foundB.nomorAntrean}`,
-          jam: '09:25 WIB',
-          noTiket: foundB.nomorAntrean,
-          nama: foundB.pasienNama || 'Pasien Online',
-          nik: foundB.nik || '3172345678987',
-          metodeDaftar: 'Online',
-          tipePembayaran: 'Pendaftaran Online',
-          poli: foundB.poli || 'Poli Umum',
-          dokter: foundB.dokter || 'dr. Hendra Wijaya',
-          status: 'Menunggu',
-          panggilanKe: 0
-        }
-        queueList.value.unshift(patient)
-      }
-    } catch (e) {}
-  }
-
-  // Jika tidak ditemukan noTiket persis, cek apakah kode booking B-024 atau cocokkan dengan pasien aktif
-  if (!patient && code === 'B-024') {
-    patient = queueList.value.find(q => q.noTiket === 'B-004' || q.status === 'Sedang Dipanggil')
-    if (patient) {
-      patient.noTiket = 'B-024'
-      patient.nama = 'Rahmawati Soebandono'
-    }
-  }
-
-  // Jika masih belum ditemukan, fallback ke activeCallingPatient atau pasien pertama yang Menunggu
-  if (!patient) {
-    patient = activeCallingPatient.value || queueList.value.find(q => q.status === 'Menunggu')
-  }
-
-  if (patient) {
-    const prevStatus = patient.status
-    markPatientCompleted(patient)
-    if (prevStatus === 'Menunggu') {
-      stats.value.antreanMenunggu = Math.max(0, stats.value.antreanMenunggu - 1)
-    }
-    stats.value.pasienSelesai += 1
-
-    verifiedAttendancePatient.value = {
-      nama: patient.nama,
-      noTiket: patient.noTiket,
-      nik: patient.nik,
-      poli: patient.poli,
-      dokter: patient.dokter,
-      waktu: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
-    }
-
-    // Jika ada antrean berikutnya yang menunggu, otomatis siapkan kode berikutnya
-    if (nextWaitingPatient.value) {
-      attendanceCode.value = nextWaitingPatient.value.noTiket
-    }
-
-    triggerToast(
-      'Verifikasi Kehadiran Berhasil!',
-      `Kehadiran pasien ${patient.nama} (${patient.noTiket}) berhasil diverifikasi dan ditandai Selesai.`,
-      'Verifikasi Hadir'
-    )
-  } else {
-    attendanceError.value = `Antrean dengan kode ${code} tidak ditemukan.`
-    triggerToast(
-      'Verifikasi Gagal',
-      attendanceError.value,
-      'Gagal',
-      'warning'
-    )
-  }
-}
-
-// Simulasi Scan Optik QR Code
-const triggerAttendanceScan = () => {
   isScanningAttendance.value = true
-  setTimeout(() => {
-    isScanningAttendance.value = false
-    const targetCode = activeCallingPatient.value ? activeCallingPatient.value.noTiket : (nextWaitingPatient.value ? nextWaitingPatient.value.noTiket : 'A-023')
-    attendanceCode.value = targetCode
-    verifikasiKehadiran(targetCode)
-  }, 700)
-}
 
-// Refresh Live Data
-const isRefreshing = ref(false)
-const refreshData = () => {
-  isRefreshing.value = true
-  setTimeout(() => {
-    isRefreshing.value = false
+  // Cocokkan input terhadap qrCode atau noTiket di daftar antrean hari ini
+  const upperInput = rawInput.toUpperCase()
+  const matchedRow = queueList.value.find(
+    (q) =>
+      (q.qrCode && q.qrCode.toUpperCase() === upperInput) ||
+      (q.noTiket && q.noTiket.toUpperCase() === upperInput)
+  )
+  const qrCodeToSend = matchedRow?.qrCode || rawInput
+
+  try {
+    const res = await api.post('/loket/checkin-qr', {
+      qr_code: qrCodeToSend,
+    })
+
+    const data = res.data?.data || {}
+    verifiedAttendancePatient.value = {
+      nama: data.pasien?.nama || matchedRow?.nama || 'Pasien',
+      noTiket: data.antrean_nomor || matchedRow?.noTiket || '-',
+      nik: data.pasien?.nik || matchedRow?.nik || '-',
+      poli: data.poli?.poli_nama || matchedRow?.poli || '-',
+      dokter: data.dokter?.nama || matchedRow?.dokter || '-',
+      waktu: data.waktu_checkin
+        ? `${String(data.waktu_checkin).slice(0, 5)} WIB`
+        : new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
+    }
+
+    attendanceCode.value = ''
+    await fetchDashboardData()
+
     triggerToast(
-      'Data Antrean Disinkronisasi!',
-      'Data antrean loket berhasil disinkronisasi secara real-time ke Sistem Rekam Medis.',
-      'Real-Time Sync'
+      'Check-in QR Berhasil!',
+      res.data?.message || `Kehadiran ${verifiedAttendancePatient.value.nama} (${verifiedAttendancePatient.value.noTiket}) berhasil diverifikasi.`,
+      'Check-in Loket'
     )
-  }, 600)
+  } catch (err) {
+    attendanceError.value = extractApiError(err, `Kode QR / antrean ${rawInput} tidak valid atau gagal diverifikasi.`)
+    triggerToast('Verifikasi Gagal', attendanceError.value, 'Gagal', 'warning')
+  } finally {
+    isScanningAttendance.value = false
+  }
 }
 
-// Logout Admin
+// Simulasi Scan Optik QR Code menggunakan input kode aktif / antrean menunggu_checkin pertama
+const triggerAttendanceScan = () => {
+  if (attendanceCode.value.trim()) {
+    verifikasiKehadiran(attendanceCode.value)
+    return
+  }
+  const pendingCheckin = queueList.value.find((q) => q.rawStatus === 'menunggu_checkin' && q.qrCode)
+  if (pendingCheckin) {
+    attendanceCode.value = pendingCheckin.qrCode
+    verifikasiKehadiran(pendingCheckin.qrCode)
+  } else {
+    attendanceError.value = 'Masukkan kode QR e-tiket pada kolom di samping untuk memverifikasi check-in.'
+  }
+}
+
+// Refresh Live Data dari Backend
+const isRefreshing = ref(false)
+const refreshData = async () => {
+  if (isRefreshing.value) return
+  isRefreshing.value = true
+  await fetchDashboardData()
+  isRefreshing.value = false
+  triggerToast(
+    'Data Antrean Disinkronisasi!',
+    'Data antrean loket berhasil diperbarui dari server.',
+    'Real-Time Sync'
+  )
+}
+
+// Logout Admin -> POST /logout
 const handleLogout = () => {
   showLogoutModal.value = true
 }
 
-const confirmLogout = () => {
-  showLogoutModal.value = false
-  router.push('/login')
+const confirmLogout = async () => {
+  if (isLoggingOut.value) return
+  isLoggingOut.value = true
+  try {
+    await api.post('/logout')
+  } catch (e) {
+    // Tetap bersihkan sesi lokal
+  } finally {
+    isLoggingOut.value = false
+    showLogoutModal.value = false
+    localStorage.removeItem('token')
+    localStorage.removeItem('role')
+    localStorage.removeItem('kliniku_active_user')
+    router.push('/login')
+  }
 }
 
-// Sinkronisasi data booking lokal & walk-in jika ada
-onMounted(() => {
-  try {
-    const completedTickets = JSON.parse(localStorage.getItem('kliniku_completed_tickets') || '[]')
-    
-    // Perbarui status antrean bawaan jika sudah pernah diselesaikan
-    queueList.value.forEach(q => {
-      if (completedTickets.includes(q.noTiket)) {
-        q.status = 'Selesai'
-      }
-    })
+let dashboardPollInterval = null
 
-    const savedBookings = JSON.parse(localStorage.getItem('kliniku_bookings') || '[]')
-    if (savedBookings.length > 0) {
-      savedBookings.forEach(b => {
-        const exists = queueList.value.some(q => q.noTiket === b.nomorAntrean)
-        const isDone = b.status === 'Selesai' || completedTickets.includes(b.nomorAntrean)
-        if (!exists) {
-          queueList.value.unshift({
-            id: `ant-${b.nomorAntrean || Date.now()}`,
-            jam: '09:25 WIB',
-            noTiket: b.nomorAntrean || 'A-029',
-            nama: b.pasienNama || 'Pasien Online',
-            nik: b.nik || '3172345678987',
-            metodeDaftar: 'Online',
-            tipePembayaran: 'Pendaftaran Online',
-            poli: b.poli || 'Poli Umum',
-            dokter: b.dokter || 'dr. Hendra Wijaya',
-            status: isDone ? 'Selesai' : (b.status || 'Menunggu'),
-            panggilanKe: isDone ? 1 : 0
-          })
-        } else {
-          const item = queueList.value.find(q => q.noTiket === b.nomorAntrean)
-          if (item && isDone) {
-            item.status = 'Selesai'
-          }
-        }
-      })
-    }
+onMounted(async () => {
+  await Promise.all([fetchAdminProfile(), fetchDashboardData()])
+  dashboardPollInterval = setInterval(fetchDashboardData, 30000)
+})
 
-    const savedWalkins = JSON.parse(localStorage.getItem('kliniku_walkins') || '[]')
-    if (savedWalkins.length > 0) {
-      savedWalkins.forEach(w => {
-        const exists = queueList.value.some(q => q.noTiket === w.noTiket)
-        if (!exists) {
-          queueList.value.push({
-            id: `ant-${w.noTiket || Date.now()}`,
-            jam: w.jam || '09:30 WIB',
-            noTiket: w.noTiket || 'A-030',
-            nama: w.nama || 'Pasien Walk-in',
-            nik: w.nik || '3171000000000001',
-            metodeDaftar: 'Walk-in',
-            tipePembayaran: 'Pasien Walk-in',
-            poli: w.poli || 'Poli Umum',
-            dokter: w.dokter || 'dr. Hendra Wijaya',
-            status: 'Menunggu',
-            panggilanKe: 0
-          })
-        }
-      })
-    }
-    // Sinkronkan antrean pemanggilan aktif ke tampilan TV
-    if (activeCallingPatient.value) {
-      broadcastCallingQueue(activeCallingPatient.value)
-    }
-  } catch (e) {
-    console.error('Gagal sinkron data booking:', e)
-  }
+onUnmounted(() => {
+  if (dashboardPollInterval) clearInterval(dashboardPollInterval)
 })
 </script>
 
@@ -1535,23 +1283,24 @@ onMounted(() => {
                       <span>Dilewati</span>
                     </span>
 
-                    <!-- Menunggu -->
+                    <!-- Menunggu / status lainnya -->
                     <span
                       v-else
                       class="text-[#55464D] text-[12px] font-medium"
                     >
-                      Menunggu
+                      {{ row.status }}
                     </span>
                   </td>
 
                   <!-- 6. Aksi Tindakan -->
                   <td class="py-3.5 px-4 text-center whitespace-nowrap">
-                    <!-- Aksi 1: Panggil (Jika status Menunggu) -->
+                    <!-- Aksi 1: Panggil (Jika status Menunggu / Menunggu Check-in) -->
                     <button
-                      v-if="row.status === 'Menunggu'"
+                      v-if="row.rawStatus === 'menunggu' || row.rawStatus === 'menunggu_checkin'"
                       type="button"
+                      :disabled="isActionLoading"
                       @click="panggilAntrean(row)"
-                      class="bg-[#FFF0F5] hover:bg-[#FADCEB] text-[#6D314F] border border-[#F2CEDD] font-bold text-[12px] px-3.5 py-1.5 rounded-[8px] inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                      class="bg-[#FFF0F5] hover:bg-[#FADCEB] text-[#6D314F] border border-[#F2CEDD] font-bold text-[12px] px-3.5 py-1.5 rounded-[8px] inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       <svg class="w-3.5 h-3.5 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M11 5L6 9H2v6h4l5 4V5z" />
@@ -1601,9 +1350,9 @@ onMounted(() => {
                       <span>Panggil Ulang</span>
                     </button>
 
-                    <!-- Aksi 3: Detail (Jika status Selesai) -->
+                    <!-- Aksi 3: Detail (Jika status Selesai / Sedang Diperiksa) -->
                     <button
-                      v-else-if="row.status === 'Selesai' || row.status === 'Terverifikasi'"
+                      v-else-if="row.rawStatus === 'selesai' || row.rawStatus === 'sedang_diperiksa'"
                       type="button"
                       @click="lihatDetail(row)"
                       class="bg-transparent hover:bg-[#FFF0F5] text-[#7E7379] hover:text-[#6D314F] font-semibold text-[12px] px-3 py-1 rounded-[8px] inline-flex items-center gap-1 transition-all cursor-pointer border border-transparent hover:border-[#F2CEDD]"

@@ -1,193 +1,185 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import api from '@/services/api'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
 const router = useRouter()
 const logoLoadError = ref(false)
 
-// Data Dokter Aktif
+// Data Dokter Aktif (dimuat dari /me dan /dokter/antrean-hari-ini)
 const doctorInfo = ref({
-  nama: 'dr. Sarah Amanda, Sp.PD',
-  spesialis: 'Poli Penyakit Dalam',
-  shift: 'Shift Pagi: 08:00 - 14:00 WIB'
+  dokterUserId: '',
+  nama: 'Dokter',
+  spesialis: 'Poliklinik KLINIKU',
+  shift: 'Jadwal Poliklinik Hari Ini'
 })
 
-// Data Antrean Pasien
-const queueList = ref([
-  {
-    id: 'ant-002',
-    noAntrean: 'A-002',
-    nama: 'Hendro Wijaya',
-    usia: '45 Tahun',
-    gender: 'Laki-laki',
-    nik: '3172081987030004',
-    kategori: 'Pasien Lama',
-    checkIn: '08:15 WIB',
-    status: 'Sedang Dipanggil',
-    riwayatMedis: 'Tersedia (AES-256)',
-    keluhanAwal: 'Nyeri lambung berulang sejak 3 hari, sensasi terbakar, dan pusing berputar.',
-    tandaVital: { tensi: '130/85', nadi: '82', suhu: '36.8', bb: '68' },
-    diagnosaList: [
-      { kode: 'K29.7', nama: 'Dispepsia Fungsional & GERD ringan' },
-      { kode: 'K30', nama: 'Gastritis Akut Erosif' }
-    ],
-    tindakanList: [
-      'Palpasi abdomen epigastrium (nyeri tekan +)',
-      'Edukasi pola diet lambung & pembatasan kafein'
-    ],
-    resepList: [
-      { nama: 'Omeprazole 20 mg', aturan: '2 x 1 kapsul (30 menit sebelum makan)' },
-      { nama: 'Sucralfate Sirup 500mg/5ml', aturan: '3 x 1 sendok takar sebelum makan' }
-    ],
-    catatan: 'Hindari makanan pedas, asam, dan santan. Makan teratur dengan porsi kecil tapi sering.'
-  },
-  {
-    id: 'ant-003',
-    noAntrean: 'A-003',
-    nama: 'Kayla Nadira',
-    usia: '7 Tahun',
-    gender: 'Perempuan',
-    nik: '3174092215080002',
-    kategori: 'Pasien Baru',
-    checkIn: '08:24 WIB',
-    status: 'Menunggu',
-    riwayatMedis: 'Rekam Medis Perdana',
-    keluhanAwal: 'Demam sejak semalam, batuk kering berdahak, nafsu makan menurun.',
-    tandaVital: { tensi: '100/70', nadi: '92', suhu: '38.2', bb: '22' },
-    diagnosaList: [
-      { kode: 'J02.9', nama: 'Faringitis Akut & Influenza' },
-      { kode: 'J20.9', nama: 'Bronkitis Akut Ringan' }
-    ],
-    tindakanList: [
-      'Pemeriksaan fisik orofaring & auskultasi paru',
-      'Edukasi kompres air hangat & hidrasi cairan'
-    ],
-    resepList: [
-      { nama: 'Paracetamol Sirup 120mg/5ml', aturan: '3 x 1 sendok takar (bila demam)' },
-      { nama: 'Ambroxol Sirup 15mg/5ml', aturan: '3 x 1/2 sendok takar sesudah makan' },
-      { nama: 'Vitamin C Sirup', aturan: '1 x 1 sendok takar setelah sarapan' }
-    ],
-    catatan: 'Istirahat di rumah selama 2-3 hari, perbanyak minum air putih hangat.'
-  },
-  {
-    id: 'ant-004',
-    noAntrean: 'A-004',
-    nama: 'Siti Rahmawati',
-    usia: '38 Tahun',
-    gender: 'Perempuan',
-    nik: '3175084902810001',
-    kategori: 'Pasien Lama',
-    checkIn: '08:35 WIB',
-    status: 'Menunggu',
-    riwayatMedis: 'Tersedia (AES-256)',
-    keluhanAwal: 'Kontrol rutin hipertensi, tengkuk terasa berat saat bangun pagi.',
-    tandaVital: { tensi: '145/90', nadi: '78', suhu: '36.5', bb: '62' },
-    diagnosaList: [
-      { kode: 'I10', nama: 'Hipertensi Primer Stage 1' }
-    ],
-    tindakanList: [
-      'Pemeriksaan tensimeter digital & manual',
-      'Evaluasi obat rutin & diet rendah garam'
-    ],
-    resepList: [
-      { nama: 'Amlodipine 5 mg', aturan: '1 x 1 tablet malam hari' }
-    ],
-    catatan: 'Kurangi konsumsi garam dan makanan olahan. Kontrol ulang 1 bulan kemudian.'
-  },
-  {
-    id: 'ant-001',
-    noAntrean: 'A-001',
-    nama: 'Ahmad Fauzi',
-    usia: '52 Tahun',
-    gender: 'Laki-laki',
-    nik: '3171050209740003',
-    kategori: 'Pasien Lama',
-    checkIn: '08:00 WIB',
-    status: 'Selesai',
-    riwayatMedis: 'Tersimpan & Terenkripsi',
-    keluhanAwal: 'Nyeri sendi lutut kanan saat berdiri lama.',
-    tandaVital: { tensi: '125/80', nadi: '76', suhu: '36.6', bb: '70' },
-    diagnosaList: [
-      { kode: 'M17.0', nama: 'Osteoarthritis Genu Dextra' }
-    ],
-    tindakanList: [
-      'Pemeriksaan palpasi & range of motion sendi lutut'
-    ],
-    resepList: [
-      { nama: 'Glukosamin 500 mg', aturan: '1 x 1 tablet sesudah makan' },
-      { nama: 'Natrium Diklofenak 50 mg', aturan: '2 x 1 tablet bila nyeri' }
-    ],
-    catatan: 'Hindari aktivitas naik turun tangga berlebihan dan olahraga benturan tinggi.'
-  }
-])
+// Data Antrean Pasien Hari Ini
+const queueList = ref([])
+const isLoadingQueue = ref(false)
+const isLoadingHistory = ref(false)
+const isSubmittingExam = ref(false)
+const examErrorMessage = ref('')
+const patientHistoryRecords = ref([])
+const patientAllergyInfo = ref('')
+const patientBloodType = ref('')
 
-// Muat data booking pasien dari sisi pasien (localStorage) jika ada
-onMounted(() => {
+// Hitung usia dari tanggal lahir YYYY-MM-DD
+const calculateAgeLabel = (tglLahir) => {
+  if (!tglLahir) return '-'
+  const birth = new Date(String(tglLahir).slice(0, 10))
+  if (Number.isNaN(birth.getTime())) return '-'
+  const today = new Date()
+  let age = today.getFullYear() - birth.getFullYear()
+  const monthDiff = today.getMonth() - birth.getMonth()
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
+    age--
+  }
+  return age >= 0 ? `${age} Tahun` : '-'
+}
+
+// Format status antrean backend ke label UI
+const mapQueueStatusLabel = (status) => {
+  switch (status) {
+    case 'dipanggil':
+      return 'Sedang Dipanggil'
+    case 'sedang_diperiksa':
+      return 'Sedang Diperiksa'
+    case 'selesai':
+      return 'Selesai'
+    case 'menunggu_checkin':
+      return 'Menunggu Check-in'
+    case 'dilewati':
+      return 'Dilewati'
+    case 'batal':
+      return 'Dibatalkan'
+    case 'menunggu':
+    default:
+      return 'Menunggu'
+  }
+}
+
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
+}
+
+// Muat profil dokter dari GET /me
+const fetchDoctorProfile = async () => {
   try {
-    const savedBookings = JSON.parse(localStorage.getItem('kliniku_bookings') || '[]')
-    if (savedBookings.length > 0) {
-      // Ambil booking terakhir pasien
-      const latestBooking = savedBookings[savedBookings.length - 1]
-      if (latestBooking && latestBooking.keluhanAwal) {
-        // Cek apakah nomor antrean sudah ada di daftar
-        const existingIdx = queueList.value.findIndex(q => q.noAntrean === latestBooking.nomorAntrean)
-        if (existingIdx >= 0) {
-          queueList.value[existingIdx].keluhanAwal = latestBooking.keluhanAwal
-          queueList.value[existingIdx].nama = latestBooking.pasienNama || queueList.value[existingIdx].nama
-        } else {
-          // Jadikan pasien yang baru booking sebagai pasien yang sedang dipanggil
-          queueList.value.forEach(q => {
-            if (q.status === 'Sedang Dipanggil') q.status = 'Menunggu'
-          })
-          queueList.value.unshift({
-            id: `ant-${latestBooking.nomorAntrean || Date.now()}`,
-            noAntrean: latestBooking.nomorAntrean || 'A-002',
-            nama: latestBooking.pasienNama || 'Rahmawati Soebandono',
-            usia: '34 Tahun',
-            gender: 'Perempuan',
-            nik: latestBooking.nik || '3172345678987',
-            
-            checkIn: 'Hari Ini',
-            status: 'Sedang Dipanggil',
-            riwayatMedis: 'Tersedia (AES-256)',
-            keluhanAwal: latestBooking.keluhanAwal,
-            tandaVital: { tensi: '120/80', nadi: '80', suhu: '36.7', bb: '56' },
-            diagnosaList: [
-              { kode: 'K29.7', nama: 'Dispepsia Fungsional & GERD ringan' }
-            ],
-            tindakanList: [
-              'Palpasi abdomen epigastrium, edukasi pola diet lambung'
-            ],
-            resepList: [
-              { nama: 'Omeprazole 20 mg', aturan: '2 x 1 kapsul (30 menit sebelum makan)' },
-              { nama: 'Sucralfate Sirup 500mg/5ml', aturan: '3 x 1 sendok takar sebelum makan' }
-            ],
-            catatan: 'Hindari makanan pedas, asam, dan bersantan.'
-          })
-        }
+    const res = await api.get('/me')
+    const me = res.data?.data
+    if (me) {
+      doctorInfo.value = {
+        dokterUserId: me.user_id || '',
+        nama: me.user_nama || 'Dokter',
+        spesialis: me.profile?.poli || me.profile?.spesialisasi || 'Poliklinik KLINIKU',
+        shift: me.profile?.spesialisasi
+          ? `${me.profile.spesialisasi} • SIP: ${me.profile?.sip || '-'}`
+          : 'Jadwal Poliklinik Hari Ini',
       }
     }
-  } catch (e) {
-    console.error('Gagal sinkron data booking pasien ke dashboard dokter:', e)
+  } catch (err) {
+    console.warn('Gagal mengambil profil dokter dari /me:', err)
   }
+}
+
+// Muat daftar antrean dokter hari ini dari GET /dokter/antrean-hari-ini
+const fetchDoctorQueue = async () => {
+  isLoadingQueue.value = true
+  try {
+    const res = await api.get('/dokter/antrean-hari-ini')
+    const payload = res.data?.data || {}
+
+    if (payload.dokter) {
+      doctorInfo.value = {
+        ...doctorInfo.value,
+        dokterUserId: payload.dokter.dokter_user_id || doctorInfo.value.dokterUserId,
+        nama: payload.dokter.nama || doctorInfo.value.nama,
+        spesialis: payload.dokter.poli || payload.dokter.spesialisasi || doctorInfo.value.spesialis,
+      }
+    }
+
+    const rawAntreans = Array.isArray(payload.antrean) ? payload.antrean : []
+    queueList.value = rawAntreans.map((a) => {
+      const statusLabel = mapQueueStatusLabel(a.antrean_status)
+      return {
+        id: a.antrean_id,
+        noAntrean: a.antrean_nomor || '-',
+        pasienUserId: a.pasien?.user_id || '',
+        nama: a.pasien?.nama || 'Pasien Walk-in',
+        norm: a.pasien?.norm || '-',
+        usia: calculateAgeLabel(a.pasien?.tgl_lahir),
+        gender: a.pasien?.jenis_kelamin || '-',
+        nik: a.pasien?.nik || '-',
+        golDarah: a.pasien?.gol_darah || '',
+        alergiObat: a.pasien?.alergi_obat || '',
+        kategori: a.antrean_jenis === 'walkin' ? 'Walk-in' : 'Online',
+        checkIn: a.waktu_checkin ? `${String(a.waktu_checkin).slice(0, 5)} WIB` : '-',
+        rawStatus: a.antrean_status,
+        status: statusLabel,
+        riwayatMedis: a.antrean_status === 'selesai' ? 'Tersimpan & Terenkripsi' : 'Tersedia (AES-256)',
+        keluhanAwal: a.catatan_keluhan_awal || 'Belum ada catatan keluhan awal.',
+      }
+    })
+  } catch (err) {
+    triggerToast('Gagal Memuat Antrean', extractApiError(err, 'Tidak dapat memuat daftar antrean dokter hari ini.'), 'Error', 'warning')
+  } finally {
+    isLoadingQueue.value = false
+  }
+}
+
+let queuePollInterval = null
+
+onMounted(async () => {
+  await Promise.all([fetchDoctorProfile(), fetchDoctorQueue()])
+  queuePollInterval = setInterval(fetchDoctorQueue, 30000)
 })
 
-// Statistik Antrean
+onUnmounted(() => {
+  if (queuePollInterval) clearInterval(queuePollInterval)
+})
+
+// Statistik Antrean Real dari API
 const stats = computed(() => {
-  const menunggu = queueList.value.filter(q => q.status === 'Menunggu').length
-  const diperiksa = queueList.value.filter(q => q.status === 'Sedang Dipanggil' || q.status === 'Sedang Diperiksa').length
-  const selesai = queueList.value.filter(q => q.status === 'Selesai').length
+  const menunggu = queueList.value.filter(
+    (q) => q.rawStatus === 'menunggu' || q.rawStatus === 'menunggu_checkin'
+  ).length
+  const diperiksa = queueList.value.filter(
+    (q) => q.rawStatus === 'dipanggil' || q.rawStatus === 'sedang_diperiksa'
+  ).length
+  const selesai = queueList.value.filter((q) => q.rawStatus === 'selesai').length
   return {
-    menunggu: menunggu || 5,
-    diperiksa: diperiksa || 1,
-    selesai: selesai + 7
+    menunggu,
+    diperiksa,
+    selesai,
   }
 })
 
-// Pasien Aktif yang Sedang Dipanggil
+// Pasien Aktif yang Sedang Dipanggil / Diperiksa (atau antrean menunggu pertama)
 const activePatient = computed(() => {
-  return queueList.value.find(q => q.status === 'Sedang Dipanggil' || q.status === 'Sedang Diperiksa') || queueList.value[0]
+  const current =
+    queueList.value.find((q) => q.rawStatus === 'sedang_diperiksa' || q.rawStatus === 'dipanggil') ||
+    queueList.value.find((q) => q.rawStatus === 'menunggu' || q.rawStatus === 'menunggu_checkin') ||
+    queueList.value.find((q) => q.rawStatus !== 'selesai' && q.rawStatus !== 'batal' && q.rawStatus !== 'dilewati')
+
+  if (current) return current
+
+  return {
+    id: null,
+    noAntrean: '-',
+    status: 'Tidak Ada Antrean',
+    nik: '-',
+    nama: 'Belum Ada Pasien Aktif',
+    usia: '-',
+    keluhanAwal: 'Belum ada antrean pasien aktif untuk diperiksa saat ini.',
+  }
 })
 
 // State Modal Pemeriksaan Klinis Dokter
@@ -196,10 +188,10 @@ const currentExamPatient = ref(null)
 
 // Form Pemeriksaan Pasien
 const examForm = ref({
-  tensi: '120/80',
-  nadi: '80',
-  suhu: '36.7',
-  bb: '65',
+  tensi: '',
+  nadi: '',
+  suhu: '',
+  bb: '',
   diagnosaList: [],
   tindakanList: [],
   resepList: [],
@@ -208,7 +200,7 @@ const examForm = ref({
 
 // Helper List Diagnosa
 const addDiagnosa = () => {
-  examForm.value.diagnosaList.push({ kode: 'K29.7', nama: '' })
+  examForm.value.diagnosaList.push({ kode: '', nama: '' })
 }
 const removeDiagnosa = (index) => {
   if (examForm.value.diagnosaList.length > 1) {
@@ -236,29 +228,50 @@ const removeResep = (index) => {
   }
 }
 
-// Buka Modal Pemeriksaan
-const startExamination = (patient) => {
+// Buka Modal Pemeriksaan & Muat Riwayat Medis Pasien dari API
+const startExamination = async (patient) => {
+  if (!patient || !patient.id) return
+
   currentExamPatient.value = patient
+  examErrorMessage.value = ''
+  patientHistoryRecords.value = []
+  patientAllergyInfo.value = patient.alergiObat || ''
+  patientBloodType.value = patient.golDarah || ''
 
   examForm.value = {
-    tensi: patient.tandaVital?.tensi || '120/80',
-    nadi: patient.tandaVital?.nadi || '80',
-    suhu: patient.tandaVital?.suhu || '36.7',
-    bb: patient.tandaVital?.bb || '65',
-    diagnosaList: patient.diagnosaList ? JSON.parse(JSON.stringify(patient.diagnosaList)) : [
-      { kode: 'K29.7', nama: 'Dispepsia Fungsional & GERD ringan' }
-    ],
-    tindakanList: patient.tindakanList ? [...patient.tindakanList] : [
-      'Palpasi abdomen epigastrium, edukasi pola diet lambung'
-    ],
-    resepList: patient.resepList ? JSON.parse(JSON.stringify(patient.resepList)) : [
-      { nama: 'Omeprazole 20 mg', aturan: '2 x 1 kapsul (30 menit sebelum makan)' },
-      { nama: 'Sucralfate Sirup 500mg/5ml', aturan: '3 x 1 sendok takar sebelum makan' }
-    ],
-    catatan: patient.catatan || 'Hindari makanan pedas, asam, kafein, dan santan. Kontrol ulang jika keluhan berlanjut.'
+    tensi: '120/80',
+    nadi: '80',
+    suhu: '36.7',
+    bb: '60',
+    diagnosaList: [{ kode: '', nama: '' }],
+    tindakanList: [''],
+    resepList: [{ nama: '', aturan: '' }],
+    catatan: ''
   }
 
   isExamModalOpen.value = true
+
+  // Ambil riwayat rekam medis pasien terdekripsi (AES-256) dari GET /dokter/pasien/{id}/rekam-medis
+  if (patient.pasienUserId) {
+    isLoadingHistory.value = true
+    try {
+      const res = await api.get(`/dokter/pasien/${patient.pasienUserId}/rekam-medis`)
+      const data = res.data?.data || {}
+      if (data.pasien) {
+        patientAllergyInfo.value = data.pasien.alergi_obat || patientAllergyInfo.value
+        patientBloodType.value = data.pasien.gol_darah || patientBloodType.value
+      }
+      patientHistoryRecords.value = Array.isArray(data.riwayat) ? data.riwayat : []
+      patient.riwayatMedis =
+        patientHistoryRecords.value.length > 0
+          ? `Tersedia (AES-256 • ${patientHistoryRecords.value.length})`
+          : 'Rekam Medis Perdana'
+    } catch (err) {
+      console.warn('Gagal memuat riwayat rekam medis pasien:', err)
+    } finally {
+      isLoadingHistory.value = false
+    }
+  }
 }
 
 // State Toast Notifikasi
@@ -281,116 +294,82 @@ const triggerToast = (title, message, tag = 'Notifikasi', type = 'success') => {
   }, 4000)
 }
 
-// Simpan Hasil Pemeriksaan dan Selesaikan Konsultasi
-const finishExamination = () => {
-  if (!currentExamPatient.value) return
+// Simpan Hasil Pemeriksaan dan Selesaikan Konsultasi via POST /dokter/rekam-medis
+const finishExamination = async () => {
+  if (!currentExamPatient.value || isSubmittingExam.value) return
 
-  const patientName = currentExamPatient.value.nama
-  const patientTicket = currentExamPatient.value.noAntrean || currentExamPatient.value.noTiket || ''
+  const diagnosaEntries = examForm.value.diagnosaList
+    .filter((d) => String(d.nama || '').trim())
+    .map((d) => {
+      const kode = String(d.kode || '').trim().toUpperCase()
+      const nama = String(d.nama || '').trim()
+      return kode ? `${kode} - ${nama}` : nama
+    })
 
-  const target = queueList.value.find(q => q.id === currentExamPatient.value.id)
-  if (target) {
-    target.status = 'Selesai'
-    target.tandaVital = {
-      tensi: examForm.value.tensi,
-      nadi: examForm.value.nadi,
-      suhu: examForm.value.suhu,
-      bb: examForm.value.bb
-    }
-    target.diagnosaList = [...examForm.value.diagnosaList]
-    target.tindakanList = [...examForm.value.tindakanList]
-    target.resepList = [...examForm.value.resepList]
-    target.catatan = examForm.value.catatan
-
-    // Sinkronkan ke rekam medis pasien di localStorage (kliniku_completed_visits)
-    try {
-      const savedVisits = JSON.parse(localStorage.getItem('kliniku_completed_visits') || '[]')
-      const diagnosaSummary = examForm.value.diagnosaList.map(d => d.nama).filter(Boolean).join(' & ') || 'Pemeriksaan Rutin'
-
-      const newRecord = {
-        id: `vis-${Date.now()}`,
-        tanggal: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
-        status: 'Selesai',
-        poli: doctorInfo.value.spesialis,
-        dokter: doctorInfo.value.nama,
-        diagnosa: diagnosaSummary,
-        noRm: `RM-${Date.now().toString().slice(-8)}`,
-        keluhan: target.keluhanAwal,
-        tandaVital: {
-          tekananDarah: `${examForm.value.tensi} mmHg`,
-          nadi: `${examForm.value.nadi} x/menit`,
-          suhu: `${examForm.value.suhu} °C`,
-          beratBadan: `${examForm.value.bb} kg`
-        },
-        diagnosaDetail: examForm.value.diagnosaList.map(d => ({
-          kode: d.kode || 'K29.7',
-          nama: d.nama
-        })),
-        tindakan: examForm.value.tindakanList.filter(Boolean),
-        resepObat: examForm.value.resepList.filter(r => r.nama).map(r => ({
-          nama: r.nama,
-          aturan: r.aturan || 'Sesuai petunjuk dokter'
-        })),
-        catatanDokter: examForm.value.catatan
-      }
-
-      savedVisits.unshift(newRecord)
-      localStorage.setItem('kliniku_completed_visits', JSON.stringify(savedVisits))
-      localStorage.setItem('kliniku_riwayat_visits', JSON.stringify(savedVisits))
-
-      // Sinkronkan tiket & status ke localStorage agar sisi admin dan pasien ikut terupdate
-      const ticketNum = target.noAntrean || target.noTiket || ''
-      if (ticketNum) {
-        const completedTickets = JSON.parse(localStorage.getItem('kliniku_completed_tickets') || '[]')
-        if (!completedTickets.includes(ticketNum)) {
-          completedTickets.push(ticketNum)
-          localStorage.setItem('kliniku_completed_tickets', JSON.stringify(completedTickets))
-        }
-        localStorage.setItem(`kliniku_queue_status_${ticketNum}`, 'Selesai')
-      }
-
-      const now = new Date()
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-      localStorage.setItem('kliniku_active_queue_completed', 'true')
-      if (ticketNum) localStorage.setItem('kliniku_last_completed_ticket', ticketNum)
-      localStorage.setItem('kliniku_last_completed_patient', target.nama)
-      localStorage.setItem('kliniku_last_completed_date', todayStr)
-
-      // Broadcast storage event agar tab lain otomatis reaktif
-      window.dispatchEvent(new Event('storage'))
-    } catch (e) {
-      console.error('Gagal sinkron rekam medis:', e)
-    }
-
-    // Panggil antrean berikutnya
-    const nextWaiting = queueList.value.find(q => q.status === 'Menunggu')
-    if (nextWaiting) {
-      nextWaiting.status = 'Sedang Dipanggil'
-      try {
-        localStorage.setItem('kliniku_calling_queue', JSON.stringify({
-          noTiket: nextWaiting.noAntrean || nextWaiting.noTiket || 'A-004',
-          nama: nextWaiting.nama,
-          poli: doctorInfo.value.spesialis || 'Poli Umum',
-          loket: 'Ruang Dokter 01',
-          lokasi: 'POLIKLINIK 1 • LT. 1',
-          timestamp: Date.now()
-        }))
-        window.dispatchEvent(new Event('storage'))
-      } catch (e) {}
-    }
+  if (diagnosaEntries.length === 0) {
+    examErrorMessage.value = 'Minimal satu diagnosa dokter (ICD-10) wajib diisi.'
+    return
   }
 
-  isExamModalOpen.value = false
-  triggerToast(
-    'Perubahan Berhasil Disimpan',
-    `Pemeriksaan pasien ${patientName} (${patientTicket}) telah selesai. Data rekam medis, diagnosa, dan resep obat berhasil disimpan ke sistem.`,
-    'Pemeriksaan Selesai',
-    'success'
-  )
+  const tindakanEntries = examForm.value.tindakanList
+    .map((t) => String(t || '').trim())
+    .filter(Boolean)
+
+  const resepEntries = examForm.value.resepList
+    .filter((r) => String(r.nama || '').trim())
+    .map((r) => {
+      const nama = String(r.nama || '').trim()
+      const aturan = String(r.aturan || '').trim()
+      return aturan ? `${nama} (${aturan})` : nama
+    })
+
+  const tandaVitalText = [
+    examForm.value.tensi ? `TD: ${examForm.value.tensi} mmHg` : '',
+    examForm.value.nadi ? `Nadi: ${examForm.value.nadi} x/menit` : '',
+    examForm.value.suhu ? `Suhu: ${examForm.value.suhu} °C` : '',
+    examForm.value.bb ? `BB: ${examForm.value.bb} kg` : '',
+  ]
+    .filter(Boolean)
+    .join(', ')
+
+  examErrorMessage.value = ''
+  isSubmittingExam.value = true
+
+  const patientName = currentExamPatient.value.nama
+  const patientTicket = currentExamPatient.value.noAntrean || ''
+
+  try {
+    const res = await api.post('/dokter/rekam-medis', {
+      antrean_id: currentExamPatient.value.id,
+      keluhan: currentExamPatient.value.keluhanAwal || 'Pemeriksaan poliklinik',
+      diagnosa: diagnosaEntries.join('\n'),
+      tanda_vital: tandaVitalText || '-',
+      tindakan: tindakanEntries.length > 0 ? tindakanEntries.join('\n') : '-',
+      resep_obat: resepEntries.length > 0 ? resepEntries.join('\n') : '-',
+    })
+
+    isExamModalOpen.value = false
+    await fetchDoctorQueue()
+
+    triggerToast(
+      'Perubahan Berhasil Disimpan',
+      res.data?.message ||
+        `Pemeriksaan pasien ${patientName} (${patientTicket}) selesai. Rekam medis terenkripsi dan resep berhasil disimpan.`,
+      'Pemeriksaan Selesai',
+      'success'
+    )
+  } catch (err) {
+    const msg = extractApiError(err, 'Gagal menyimpan hasil pemeriksaan ke server.')
+    examErrorMessage.value = msg
+    triggerToast('Gagal Menyimpan Rekam Medis', msg, 'Error', 'warning')
+  } finally {
+    isSubmittingExam.value = false
+  }
 }
 
 // State Pop Up Konfirmasi Keluar Portal Dokter (Keluar atau Batal)
 const showLogoutModal = ref(false)
+const isLoggingOut = ref(false)
 
 const handleLogout = () => {
   showLogoutModal.value = true
@@ -400,9 +379,22 @@ const cancelLogout = () => {
   showLogoutModal.value = false
 }
 
-const confirmLogout = () => {
-  showLogoutModal.value = false
-  router.push('/login')
+const confirmLogout = async () => {
+  if (isLoggingOut.value) return
+  isLoggingOut.value = true
+
+  try {
+    await api.post('/logout')
+  } catch (e) {
+    // Tetap bersihkan sesi lokal
+  } finally {
+    isLoggingOut.value = false
+    showLogoutModal.value = false
+    localStorage.removeItem('token')
+    localStorage.removeItem('role')
+    localStorage.removeItem('kliniku_active_user')
+    router.push('/login')
+  }
 }
 </script>
 
@@ -486,7 +478,7 @@ const confirmLogout = () => {
               <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
               <polyline points="9 22 9 12 15 12 15 22" />
             </svg>
-            <span>Instalasi Rawat Jalan • Poli Penyakit Dalam</span>
+            <span>Instalasi Rawat Jalan • {{ doctorInfo.spesialis }}</span>
           </div>
 
           <h1 class="text-[22px] md:text-[25px] font-extrabold text-[#1F1A1D] tracking-[-0.3px] m-0">
@@ -562,8 +554,9 @@ const confirmLogout = () => {
         <!-- Tombol Periksa Pasien Ini -->
         <button
           type="button"
+          :disabled="!activePatient?.id"
           @click="startExamination(activePatient)"
-          class="bg-[#6D314F] hover:bg-[#55233C] text-white font-extrabold px-6 py-3.5 rounded-[12px] text-[14.5px] flex items-center justify-center gap-2.5 transition-all shadow-[0_2px_10px_rgba(109,49,79,0.2)] active:scale-[0.985] cursor-pointer shrink-0 border-0"
+          class="bg-[#6D314F] hover:bg-[#55233C] text-white font-extrabold px-6 py-3.5 rounded-[12px] text-[14.5px] flex items-center justify-center gap-2.5 transition-all shadow-[0_2px_10px_rgba(109,49,79,0.2)] active:scale-[0.985] cursor-pointer shrink-0 border-0 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3" />
@@ -650,18 +643,11 @@ const confirmLogout = () => {
 
                 <td class="py-4 px-4">
                   <span
-                    v-if="item.status === 'Sedang Dipanggil'"
+                    v-if="item.status === 'Sedang Dipanggil' || item.status === 'Sedang Diperiksa'"
                     class="bg-[#FFE4EE] text-[#9F1239] text-[11px] font-extrabold px-2.5 py-1 rounded-full inline-flex items-center gap-1.5"
                   >
                     <span class="w-1.5 h-1.5 rounded-full bg-[#E11D48]"></span>
-                    <span>Sedang Dipanggil</span>
-                  </span>
-
-                  <span
-                    v-else-if="item.status === 'Menunggu'"
-                    class="text-[#55464D] text-[12px] font-medium"
-                  >
-                    Menunggu
+                    <span>{{ item.status }}</span>
                   </span>
 
                   <span
@@ -672,6 +658,13 @@ const confirmLogout = () => {
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
                     <span>Selesai</span>
+                  </span>
+
+                  <span
+                    v-else
+                    class="text-[#55464D] text-[12px] font-medium"
+                  >
+                    {{ item.status }}
                   </span>
                 </td>
 
@@ -690,12 +683,12 @@ const confirmLogout = () => {
 
                 <td class="py-4 px-4 text-center">
                   <button
-                    v-if="item.status !== 'Selesai'"
+                    v-if="item.status !== 'Selesai' && item.status !== 'Dibatalkan'"
                     type="button"
                     @click="startExamination(item)"
                     :class="[
                       'px-3.5 py-1.5 rounded-[8px] font-bold text-[12px] transition-all cursor-pointer border-0 inline-flex items-center gap-1.5',
-                      item.status === 'Sedang Dipanggil'
+                      item.status === 'Sedang Dipanggil' || item.status === 'Sedang Diperiksa'
                         ? 'bg-[#6D314F] text-white hover:bg-[#55233C] shadow-xs'
                         : 'bg-[#FCEBF3] text-[#6D314F] hover:bg-[#FADCEB]'
                     ]"
@@ -707,6 +700,11 @@ const confirmLogout = () => {
                   <span v-else class="text-[12px] text-gray-400 font-medium">
                     Arsip Final
                   </span>
+                </td>
+              </tr>
+              <tr v-if="!isLoadingQueue && queueList.length === 0">
+                <td colspan="7" class="py-8 px-4 text-center text-[13px] text-[#7E7379]">
+                  Belum ada antrean pasien untuk dokter hari ini.
                 </td>
               </tr>
             </tbody>
@@ -759,10 +757,25 @@ const confirmLogout = () => {
 
             <!-- Form Pemeriksaan Scrollable -->
             <form @submit.prevent="finishExamination" class="p-[20px] overflow-y-auto flex flex-col gap-4 text-[13px]">
-              <!-- Anamnesis / Keluhan Awal Perawat -->
+              <!-- Anamnesis / Keluhan Awal & Riwayat Medis Pasien dari API -->
               <div class="bg-[#FFF2F7] rounded-[12px] p-3 border border-[#FADCEB]">
                 <span class="text-[11px] font-bold text-[#6D314F] uppercase tracking-wide block mb-0.5">Anamnesis / Keluhan Awal</span>
                 <p class="text-[12.5px] text-[#1F1A1D] m-0 italic">"{{ currentExamPatient?.keluhanAwal }}"</p>
+                <div v-if="patientBloodType || patientAllergyInfo" class="text-[11px] text-[#55464D] mt-1.5">
+                  <span v-if="patientBloodType">Gol. Darah: <strong>{{ patientBloodType }}</strong></span>
+                  <span v-if="patientBloodType && patientAllergyInfo"> • </span>
+                  <span v-if="patientAllergyInfo">Alergi Obat: <strong>{{ patientAllergyInfo }}</strong></span>
+                </div>
+                <div class="mt-2 pt-2 border-t border-[#FADCEB]">
+                  <span class="text-[10.5px] font-bold text-[#6D314F] uppercase tracking-wide block mb-1">Riwayat Medis Terdahulu (AES-256)</span>
+                  <p v-if="isLoadingHistory" class="text-[11.5px] text-[#7E7379] m-0">Memuat riwayat medis pasien...</p>
+                  <p v-else-if="patientHistoryRecords.length === 0" class="text-[11.5px] text-[#7E7379] m-0 italic">Belum ada riwayat kunjungan terdahulu.</p>
+                  <div v-else class="flex flex-col gap-1 max-h-24 overflow-y-auto">
+                    <div v-for="hist in patientHistoryRecords.slice(0, 3)" :key="hist.rekam_medis_id" class="text-[11.5px] text-[#2D2428]">
+                      <strong>{{ hist.tanggal }}</strong> ({{ hist.poli_nama || '-' }}) — {{ hist.diagnosa }}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <!-- Tanda-tanda Vital -->
@@ -959,16 +972,19 @@ const confirmLogout = () => {
                 ></textarea>
               </div>
 
+              <p v-if="examErrorMessage" class="text-[12px] font-bold text-[#DC2626] m-0">{{ examErrorMessage }}</p>
+
               <!-- Footer Modal Action -->
               <div class="flex gap-2 pt-2 border-t border-[#F4E2EB]">
                 <button
                   type="submit"
-                  class="flex-1 bg-[#6D314F] text-white py-3 rounded-[10px] font-bold text-[13.5px] hover:bg-[#55233C] cursor-pointer border-0 flex items-center justify-center gap-2"
+                  :disabled="isSubmittingExam"
+                  class="flex-1 bg-[#6D314F] text-white py-3 rounded-[10px] font-bold text-[13.5px] hover:bg-[#55233C] cursor-pointer border-0 flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
                 >
-                  <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <svg v-if="!isSubmittingExam" class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
-                  <span>Selesaikan &amp; Terbitkan Resep</span>
+                  <span>{{ isSubmittingExam ? 'Menyimpan...' : 'Selesaikan &amp; Terbitkan Resep' }}</span>
                 </button>
                 <button
                   type="button"

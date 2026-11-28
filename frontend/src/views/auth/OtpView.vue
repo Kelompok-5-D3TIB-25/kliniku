@@ -1,30 +1,42 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter, useRoute, RouterLink } from 'vue-router'
+import api from '@/services/api'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
 const router = useRouter()
 const route = useRoute()
 
-// Ambil email dari query URL atau localStorage, atau fallback default
-const userEmail = computed(() => {
-  if (route.query.email) return String(route.query.email)
+const otpSessionId = ref('')
+const serverMaskedEmail = ref('')
+const previewOtp = ref('')
+
+const loadOtpSession = () => {
   try {
-    const existingUsers = JSON.parse(localStorage.getItem('kliniku_users') || '[]')
-    if (existingUsers.length > 0) {
-      return existingUsers[existingUsers.length - 1].email || 'rara@gmail.com'
+    const raw = sessionStorage.getItem('kliniku_otp_session')
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      otpSessionId.value = parsed.otp_session_id || parsed.request_id || ''
+      serverMaskedEmail.value = parsed.masked_email || ''
+      previewOtp.value = parsed.preview_otp || ''
     }
   } catch (e) {
     // ignore
   }
-  return 'rara@gmail.com'
+}
+
+// Ambil email dari session OTP, query URL, atau fallback
+const userEmail = computed(() => {
+  if (serverMaskedEmail.value) return serverMaskedEmail.value
+  if (route.query.email) return String(route.query.email)
+  return 'alamat email Anda'
 })
 
-// Format sensor email (contoh: rara********@gmail.com)
+// Format sensor email (gunakan hasil masked dari server jika sudah tersensor)
 const maskedEmail = computed(() => {
   const email = userEmail.value
+  if (!email.includes('@') || email.includes('*')) return email
   const parts = email.split('@')
-  if (parts.length !== 2) return email
   const name = parts[0]
   const domain = parts[1]
   if (name.length <= 4) {
@@ -40,6 +52,8 @@ const inputRefs = ref([])
 const isInvalid = ref(false)
 const isSuccess = ref(false)
 const isSubmitting = ref(false)
+const isResending = ref(false)
+const errorMessage = ref('')
 const logoLoadError = ref(false)
 const showRegisterSuccessToast = ref(false)
 
@@ -66,6 +80,8 @@ const formattedTimer = computed(() => {
 })
 
 onMounted(() => {
+  loadOtpSession()
+
   try {
     if (sessionStorage.getItem('kliniku_register_success')) {
       showRegisterSuccessToast.value = true
@@ -178,56 +194,144 @@ const handlePastedCode = (text) => {
   })
 }
 
-// Verifikasi Kode OTP
-// Kode default yang dianggap valid untuk demo: 123456
-const verifyOtp = () => {
+// Arahkan pengguna sesuai role dari backend (cocok dengan router.js)
+const redirectByRole = (role) => {
+  const normalizedRole = String(role || '').toLowerCase()
+  if (normalizedRole === 'dokter') {
+    router.push('/dokter')
+  } else if (normalizedRole === 'staf' || normalizedRole === 'admin') {
+    router.push('/admin')
+  } else {
+    router.push('/beranda')
+  }
+}
+
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
+}
+
+// Verifikasi Kode OTP ke backend
+const verifyOtp = async () => {
+  if (isSubmitting.value) return
+
   const fullCode = otpDigits.value.join('')
 
-  // Jika belum lengkap 6 digit
   if (fullCode.length < 6) {
     isInvalid.value = true
+    errorMessage.value = 'Kode OTP wajib diisi lengkap 6 digit.'
     return
   }
 
+  if (!otpSessionId.value) {
+    isInvalid.value = true
+    errorMessage.value = 'Sesi verifikasi OTP tidak ditemukan atau telah kedaluwarsa. Silakan login ulang.'
+    return
+  }
+
+  isInvalid.value = false
+  errorMessage.value = ''
   isSubmitting.value = true
 
-  // Simulasi cek verifikasi
-  setTimeout(() => {
-    isSubmitting.value = false
+  try {
+    const response = await api.post('/verify-otp', {
+      otp_session_id: otpSessionId.value,
+      otp_code: fullCode,
+    })
 
-    // Validasi kode verifikasi OTP
-    if (fullCode === '123456') {
-      isInvalid.value = false
-      isSuccess.value = true
-      try {
-        sessionStorage.setItem('kliniku_register_completed', 'true')
-      } catch (e) {
-        // ignore
-      }
-      setTimeout(() => {
-        router.push('/login')
-      }, 500)
-    } else {
-      isInvalid.value = true
+    const resData = response.data?.data || response.data || {}
+    const token = resData?.authorization?.token || resData?.token
+    const user = resData?.user
+    const role = user?.user_role || user?.role
+
+    if (token) {
+      localStorage.setItem('token', token)
     }
-  }, 300)
+    if (role) {
+      localStorage.setItem('role', role)
+    }
+    if (user) {
+      localStorage.setItem('kliniku_active_user', JSON.stringify(user))
+    }
+
+    try {
+      sessionStorage.removeItem('kliniku_otp_session')
+      sessionStorage.setItem('kliniku_show_login_toast', user?.user_nama || 'Pengguna')
+    } catch (e) {
+      // ignore
+    }
+
+    isSuccess.value = true
+    redirectByRole(role)
+  } catch (err) {
+    isInvalid.value = true
+    errorMessage.value = extractApiError(err, 'Kode OTP tidak valid atau telah kedaluwarsa.')
+  } finally {
+    isSubmitting.value = false
+  }
 }
 
-// Kirim Ulang Kode OTP
-const handleResend = () => {
-  // Reset state
-  otpDigits.value = ['', '', '', '', '', '']
+// Kirim Ulang Kode OTP ke backend
+const handleResend = async () => {
+  if (timer.value > 0 || isResending.value) return
+
+  if (!otpSessionId.value) {
+    isInvalid.value = true
+    errorMessage.value = 'Sesi verifikasi OTP tidak ditemukan. Silakan login kembali.'
+    return
+  }
+
+  isResending.value = true
   isInvalid.value = false
-  startCountdown(45)
-  alert(`Kode OTP baru telah dikirimkan ke email ${userEmail.value}! (Gunakan 123456 untuk tes berhasil)`)
-  nextTick(() => {
-    inputRefs.value[0]?.focus()
-  })
+  errorMessage.value = ''
+
+  try {
+    const response = await api.post('/resend-otp', {
+      otp_session_id: otpSessionId.value,
+    })
+
+    const resData = response.data?.data || {}
+    otpSessionId.value = resData.otp_session_id || resData.request_id || otpSessionId.value
+    if (resData.masked_email) {
+      serverMaskedEmail.value = resData.masked_email
+    }
+    previewOtp.value = resData.preview_otp || ''
+
+    try {
+      sessionStorage.setItem(
+        'kliniku_otp_session',
+        JSON.stringify({
+          otp_session_id: otpSessionId.value,
+          masked_email: serverMaskedEmail.value,
+          expires_in: resData.expires_in || 300,
+          preview_otp: previewOtp.value,
+        })
+      )
+    } catch (e) {
+      // ignore
+    }
+
+    otpDigits.value = ['', '', '', '', '', '']
+    startCountdown(45)
+    nextTick(() => {
+      inputRefs.value[0]?.focus()
+    })
+  } catch (err) {
+    isInvalid.value = true
+    errorMessage.value = extractApiError(err, 'Gagal mengirimkan kode OTP baru.')
+  } finally {
+    isResending.value = false
+  }
 }
 
 // Ubah Email
 const handleUbahEmail = () => {
-  router.push('/register')
+  router.push('/login')
 }
 
 // Helper simulasi kode tidak valid
@@ -236,10 +340,12 @@ const demoSetInvalid = () => {
   verifyOtp()
 }
 
-// Helper untuk demo cepat: isi kode valid
+// Helper untuk demo cepat: isi kode OTP simulasi jika tersedia
 const demoSetValid = () => {
-  otpDigits.value = ['1', '2', '3', '4', '5', '6']
+  const code = (previewOtp.value && previewOtp.value.length === 6) ? previewOtp.value : '123456'
+  otpDigits.value = code.split('')
   isInvalid.value = false
+  errorMessage.value = ''
   nextTick(() => {
     inputRefs.value[5]?.focus()
   })
@@ -357,7 +463,7 @@ const demoSetValid = () => {
             <line x1="12" y1="8" x2="12" y2="12" />
             <line x1="12" y1="16" x2="12.01" y2="16" />
           </svg>
-          <span class="text-[13.5px] font-bold tracking-[0.2px]">Kode OTP Tidak Valid!</span>
+          <span class="text-[13.5px] font-bold tracking-[0.2px]">{{ errorMessage || 'Kode OTP Tidak Valid!' }}</span>
         </div>
       </Transition>
 
@@ -416,7 +522,7 @@ const demoSetValid = () => {
               <line x1="12" y1="8" x2="12" y2="12" />
               <line x1="12" y1="16" x2="12.01" y2="16" />
             </svg>
-            <span>Kode salah atau kadaluwarsa. Silahkan periksa kembali.</span>
+            <span>{{ errorMessage || 'Kode salah atau kadaluwarsa. Silahkan periksa kembali.' }}</span>
           </div>
         </Transition>
 
@@ -438,9 +544,9 @@ const demoSetValid = () => {
               type="button"
               @click="handleResend"
               class="font-bold text-[#6D314F] bg-transparent border-0 p-0 ml-1 cursor-pointer hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
-              :disabled="timer > 0"
+              :disabled="timer > 0 || isResending"
             >
-              Kirim Ulang
+              {{ isResending ? 'Mengirim...' : 'Kirim Ulang' }}
             </button>
           </p>
         </div>

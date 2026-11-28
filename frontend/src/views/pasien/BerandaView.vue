@@ -1,52 +1,103 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
+import api from '@/services/api'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
 
 const router = useRouter()
 
 const activeUser = ref({
-  namaLengkap: 'Rahmawati',
-  email: 'rahmawati@gmail.com'
+  namaLengkap: 'Pasien',
+  email: ''
 })
 
 // Data Antrean Hari Ini (Aktif)
 const activeQueue = ref({
-  nomorAntrean: 'A-015',
-  sedangDipanggil: 'A-014',
-  sisaAntrean: 1,
-  dokter: 'dr. Sarah Amanda, Sp.PD',
-  poli: 'Spesialis Penyakit Dalam',
-  jamPraktek: '09:30 WIB',
-  lokasiRuang: 'R. Periksa 02 (Lt.1)',
-  kodeRegistrasi: 'REC-20261125-A-015'
+  antreanId: null,
+  nomorAntrean: '-',
+  sedangDipanggil: '-',
+  sisaAntrean: 0,
+  dokter: '-',
+  poli: '-',
+  jamPraktek: '-',
+  lokasiRuang: '-',
+  kodeRegistrasi: '-'
 })
 
 // Data Jadwal Mendatang
+const hasUpcomingSchedule = ref(false)
 const upcomingSchedule = ref({
-  tanggal: 'RABU , 04 NOV 2026',
-  jam: '14:00 WIB',
-  nomorAntrean: 'B-089',
-  dokter: 'dr. Sarah Amanda, Sp.PD',
-  poli: 'Spesialis Penyakit Dalam',
-  jamPraktek: '09:30 WIB',
-  lokasiRuang: 'R. Periksa 02 (Lt.1)',
-  kodeRegistrasi: 'REC-20261104-B-089'
+  antreanId: null,
+  dokterUserId: null,
+  poliId: null,
+  rawTanggal: '',
+  catatan: '',
+  tanggal: '-',
+  jam: '-',
+  nomorAntrean: '-',
+  dokter: '-',
+  poli: '-',
+  jamPraktek: '-',
+  lokasiRuang: '-',
+  kodeRegistrasi: '-'
 })
 
-// State Status Antrean Selesai di Admin
+// State Status Antrean Hari Ini
 const isQueueCompleted = ref(false)
 const completedQueueData = ref(null)
-const hasActiveTodayQueue = ref(true)
+const hasActiveTodayQueue = ref(false)
 
-// Helper format tanggal YYYY-MM-DD
-const getTodayDateStr = () => {
-  const d = new Date()
+// Helper format tanggal YYYY-MM-DD (waktu lokal)
+const formatLocalDate = (d) => {
   const year = d.getFullYear()
   const month = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+const getTodayDateStr = () => formatLocalDate(new Date())
+
+// Helper nama hari Indonesia dari string YYYY-MM-DD
+const getIndonesianDayName = (dateStr) => {
+  if (!dateStr) return ''
+  const parts = String(dateStr).split('-')
+  if (parts.length !== 3) return ''
+  const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10))
+  const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
+  return days[d.getDay()] || ''
+}
+
+// Helper format tanggal Indonesia uppercase (contoh: RABU , 04 NOV 2026)
+const formatDateUpperIndo = (dateStr) => {
+  if (!dateStr) return '-'
+  const parts = String(dateStr).split('-')
+  if (parts.length !== 3) return dateStr
+  const y = parseInt(parts[0], 10)
+  const m = parseInt(parts[1], 10) - 1
+  const dayNum = parseInt(parts[2], 10)
+  const d = new Date(y, m, dayNum)
+  const days = ['MINGGU', 'SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU']
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES']
+  return `${days[d.getDay()]} , ${String(dayNum).padStart(2, '0')} ${months[m]} ${y}`
+}
+
+// Helper format jam praktik dari jadwal backend
+const formatJamPraktek = (jadwal) => {
+  if (!jadwal?.jam_mulai) return '-'
+  const start = String(jadwal.jam_mulai).slice(0, 5)
+  const end = jadwal.jam_selesai ? String(jadwal.jam_selesai).slice(0, 5) : ''
+  return end ? `${start} - ${end} WIB` : `${start} WIB`
+}
+
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
 }
 
 // State Pop Up Notifikasi Login Berhasil
@@ -54,137 +105,381 @@ const showLoginSuccessToast = ref(false)
 const toastPatientName = ref('')
 const profilePhoto = ref('')
 
-// State Notifikasi Perubahan Jadwal Booking Berhasil
+// State Notifikasi & Modal Ubah Jadwal Booking
 const showRescheduleToast = ref(false)
 const isRescheduleModalOpen = ref(false)
+const isRescheduling = ref(false)
+const isLoadingRescheduleDoctors = ref(false)
+const rescheduleError = ref('')
+const rescheduleDoctors = ref([])
 const rescheduleForm = ref({
-  tanggal: '2026-11-05',
-  jam: '14:00 WIB',
-  alasan: 'Penyesuaian waktu luang pasien'
+  tanggal: '',
+  dokterUserId: '',
+  jam: '',
+  alasan: '',
+  previousKeluhan: ''
 })
 
-const openRescheduleModal = () => {
-  rescheduleForm.value = {
-    tanggal: '2026-11-05',
-    jam: upcomingSchedule.value.jam || '14:00 WIB',
-    alasan: ''
+const rescheduleMinDate = computed(() => getTodayDateStr())
+const rescheduleMaxDate = computed(() => {
+  const d = new Date()
+  d.setDate(d.getDate() + 7)
+  return formatLocalDate(d)
+})
+
+// Opsi dokter & jadwal praktik dari API (/booking/dokter) sesuai poli booking
+const rescheduleScheduleOptions = computed(() => {
+  const targetDay = getIndonesianDayName(rescheduleForm.value.tanggal)
+  const options = []
+
+  for (const doc of rescheduleDoctors.value) {
+    const jadwals = Array.isArray(doc.jadwal) ? doc.jadwal : []
+    const matchedJadwal = targetDay
+      ? jadwals.find((j) => String(j.hari_nama || '').toLowerCase() === targetDay.toLowerCase())
+      : null
+    const chosenJadwal = matchedJadwal || jadwals.find((j) => j.status === 'aktif') || jadwals[0]
+    const jamShort = chosenJadwal?.jam_mulai
+      ? `${String(chosenJadwal.jam_mulai).slice(0, 5)} WIB`
+      : 'Jadwal Poli'
+
+    options.push({
+      dokterUserId: doc.dokter_user_id,
+      dokterNama: doc.nama || '-',
+      jamShort,
+      jamFull: formatScheduleHours(chosenJadwal),
+      hasScheduleOnDay: !targetDay || Boolean(matchedJadwal),
+      label: `${jamShort} (${doc.nama || 'Dokter'})`,
+    })
   }
-  isRescheduleModalOpen.value = true
+
+  return options
+})
+
+const selectedRescheduleOption = computed(() => {
+  return (
+    rescheduleScheduleOptions.value.find(
+      (o) => String(o.dokterUserId) === String(rescheduleForm.value.dokterUserId)
+    ) || null
+  )
+})
+
+const selectRescheduleOption = (opt) => {
+  rescheduleForm.value.dokterUserId = opt.dokterUserId
+  rescheduleForm.value.jam = opt.jamShort
+  rescheduleError.value = ''
 }
 
-const saveReschedule = () => {
-  if (rescheduleForm.value.tanggal) {
-    const d = new Date(rescheduleForm.value.tanggal)
-    const days = ['MINGGU', 'SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU']
-    const months = ['JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES']
-    const dayName = days[d.getDay()]
-    const dayNum = String(d.getDate()).padStart(2, '0')
-    const monthName = months[d.getMonth()]
-    const year = d.getFullYear()
-    upcomingSchedule.value.tanggal = `${dayName} , ${dayNum} ${monthName} ${year}`
+const openRescheduleModal = async () => {
+  const current = upcomingSchedule.value
+  rescheduleError.value = ''
+  rescheduleForm.value = {
+    tanggal: current.rawTanggal || getTodayDateStr(),
+    dokterUserId: current.dokterUserId || '',
+    jam: current.jam || '',
+    alasan: '',
+    previousKeluhan: current.catatan || ''
   }
-  upcomingSchedule.value.jam = rescheduleForm.value.jam
-  isRescheduleModalOpen.value = false
+  isRescheduleModalOpen.value = true
+  isLoadingRescheduleDoctors.value = true
 
-  // Tampilkan notifikasi perubahan berhasil disimpan
-  showRescheduleToast.value = true
-  setTimeout(() => {
-    showRescheduleToast.value = false
-  }, 4500)
+  try {
+    const requests = [
+      api.get('/booking/dokter', {
+        params: current.poliId ? { poli_id: current.poliId } : {},
+      }),
+    ]
+    if (current.antreanId) {
+      requests.push(api.get(`/booking/${current.antreanId}/tiket`).catch(() => null))
+    }
+
+    const [dokterRes, tiketRes] = await Promise.all(requests)
+    const rawDokters = Array.isArray(dokterRes?.data?.data) ? dokterRes.data.data : []
+    rescheduleDoctors.value = rawDokters
+
+    if (!rescheduleForm.value.dokterUserId && rawDokters.length > 0) {
+      rescheduleForm.value.dokterUserId = rawDokters[0].dokter_user_id
+    }
+
+    const tiketDetail = tiketRes?.data?.data
+    if (tiketDetail?.catatan) {
+      rescheduleForm.value.previousKeluhan = tiketDetail.catatan
+    }
+  } catch (err) {
+    rescheduleError.value = extractApiError(err, 'Gagal memuat daftar jadwal dokter dari server.')
+  } finally {
+    isLoadingRescheduleDoctors.value = false
+  }
+}
+
+const saveReschedule = async () => {
+  if (isRescheduling.value) return
+
+  const oldAntreanId = upcomingSchedule.value.antreanId
+  const targetDokterId = rescheduleForm.value.dokterUserId || upcomingSchedule.value.dokterUserId
+  const targetTanggal = rescheduleForm.value.tanggal
+
+  if (!oldAntreanId) {
+    rescheduleError.value = 'ID antrean tidak ditemukan.'
+    return
+  }
+  if (!targetTanggal) {
+    rescheduleError.value = 'Tanggal kunjungan baru wajib dipilih.'
+    return
+  }
+  if (!targetDokterId) {
+    rescheduleError.value = 'Dokter/jadwal praktik wajib dipilih.'
+    return
+  }
+
+  rescheduleError.value = ''
+  isRescheduling.value = true
+  let cancelledOld = false
+
+  try {
+    // 1. Cek ketersediaan kuota dokter di tanggal baru sebelum membatalkan booking lama
+    const quotaRes = await api.post('/booking/cek-kuota', {
+      dokter_user_id: targetDokterId,
+      tanggal: targetTanggal,
+    })
+    const quota = quotaRes.data?.data
+    if (!quota?.available || (quota?.remaining ?? 0) <= 0) {
+      rescheduleError.value = quota?.message || 'Kuota dokter pada tanggal tersebut tidak tersedia atau penuh.'
+      return
+    }
+
+    // 2. Batalkan booking lama via POST /booking/{id}/batal
+    await api.post(`/booking/${oldAntreanId}/batal`)
+    cancelledOld = true
+
+    // 3. Buat booking baru via POST /booking (gunakan keluhan sebelumnya jika tidak diisi baru)
+    const prevKeluhan = String(rescheduleForm.value.previousKeluhan || '').trim()
+    const alasanBaru = String(rescheduleForm.value.alasan || '').trim()
+    const keluhanFinal = prevKeluhan || alasanBaru || 'Perubahan jadwal kunjungan'
+
+    const bookingRes = await api.post('/booking', {
+      dokter_user_id: targetDokterId,
+      tanggal: targetTanggal,
+      keluhan: keluhanFinal,
+    })
+
+    const newBooking = bookingRes.data?.data
+    if (newBooking) {
+      const jamFormatted = formatJamPraktek(newBooking.jadwal)
+      const isToday = newBooking.antrean_tanggal === getTodayDateStr()
+
+      if (isToday) {
+        activeQueue.value = {
+          antreanId: newBooking.antrean_id,
+          nomorAntrean: newBooking.antrean_nomor || '-',
+          sedangDipanggil: '-',
+          sisaAntrean: 0,
+          dokter: newBooking.dokter?.nama || '-',
+          poli: newBooking.poli?.poli_nama || '-',
+          jamPraktek: jamFormatted,
+          lokasiRuang: newBooking.poli?.poli_nama || 'Poliklinik KLINIKU',
+          kodeRegistrasi: newBooking.antrean_qr_code || '-',
+        }
+        hasActiveTodayQueue.value = true
+        isQueueCompleted.value = false
+      } else {
+        upcomingSchedule.value = {
+          antreanId: newBooking.antrean_id,
+          dokterUserId: newBooking.dokter?.dokter_user_id || targetDokterId,
+          poliId: newBooking.poli?.poli_id || upcomingSchedule.value.poliId,
+          rawTanggal: newBooking.antrean_tanggal || targetTanggal,
+          catatan: newBooking.catatan || keluhanFinal,
+          tanggal: formatDateUpperIndo(newBooking.antrean_tanggal || targetTanggal),
+          jam: newBooking.jadwal?.jam_mulai
+            ? `${String(newBooking.jadwal.jam_mulai).slice(0, 5)} WIB`
+            : '-',
+          nomorAntrean: newBooking.antrean_nomor || '-',
+          dokter: newBooking.dokter?.nama || '-',
+          poli: newBooking.poli?.poli_nama || '-',
+          jamPraktek: jamFormatted,
+          lokasiRuang: newBooking.poli?.poli_nama || 'Poliklinik KLINIKU',
+          kodeRegistrasi: newBooking.antrean_qr_code || '-',
+        }
+      }
+    }
+
+    // Sinkronkan ulang seluruh status antrean & live tracker dari server
+    await fetchQueueStatus()
+
+    isRescheduleModalOpen.value = false
+    showRescheduleToast.value = true
+    setTimeout(() => {
+      showRescheduleToast.value = false
+    }, 4500)
+  } catch (err) {
+    if (cancelledOld) {
+      await fetchQueueStatus()
+    }
+    rescheduleError.value = extractApiError(err, 'Gagal mengubah jadwal booking. Silakan coba kembali.')
+  } finally {
+    isRescheduling.value = false
+  }
 }
 
 // State Modal Rincian Tiket
 const showTicketModal = ref(false)
 const selectedTicket = ref(null)
 
-const openTicketDetails = (ticket) => {
+const openTicketDetails = async (ticket) => {
   selectedTicket.value = ticket
   showTicketModal.value = true
-}
 
-// Fungsi Pengecekan Status Antrean Selesai
-const checkQueueStatus = () => {
-  try {
-    const todayStr = getTodayDateStr()
-    const completedTickets = JSON.parse(localStorage.getItem('kliniku_completed_tickets') || '[]')
-    const activeQueueCompletedFlag = localStorage.getItem('kliniku_active_queue_completed') === 'true'
-    const lastCompletedTicket = localStorage.getItem('kliniku_last_completed_ticket')
-    const lastCompletedDate = localStorage.getItem('kliniku_last_completed_date') || getTodayDateStr()
-
-    const currentTicket = activeQueue.value?.nomorAntrean || ''
-    const currentTicketStatus = currentTicket ? localStorage.getItem(`kliniku_queue_status_${currentTicket}`) : null
-
-    // Cek juga dari kliniku_bookings
-    const savedBookings = JSON.parse(localStorage.getItem('kliniku_bookings') || '[]')
-    let isBookingCompleted = false
-    let completedBookingObj = null
-
-    if (savedBookings.length > 0) {
-      const todayBooking = savedBookings[savedBookings.length - 1]
-      if (todayBooking) {
-        if (
-          todayBooking.status === 'Selesai' ||
-          completedTickets.includes(todayBooking.nomorAntrean) ||
-          localStorage.getItem(`kliniku_queue_status_${todayBooking.nomorAntrean}`) === 'Selesai'
-        ) {
-          isBookingCompleted = true
-          completedBookingObj = todayBooking
+  if (ticket?.antreanId) {
+    try {
+      const res = await api.get(`/booking/${ticket.antreanId}/tiket`)
+      const detail = res.data?.data
+      if (detail) {
+        selectedTicket.value = {
+          ...ticket,
+          nomorAntrean: detail.antrean_nomor || ticket.nomorAntrean,
+          kodeRegistrasi: detail.antrean_qr_code || ticket.kodeRegistrasi,
+          dokter: detail.dokter?.nama || ticket.dokter,
+          poli: detail.poli?.poli_nama || ticket.poli,
+          jamPraktek: formatJamPraktek(detail.jadwal) !== '-' ? formatJamPraktek(detail.jadwal) : ticket.jamPraktek,
+          lokasiRuang: detail.poli?.poli_nama || ticket.lokasiRuang,
         }
       }
+    } catch (e) {
+      // Tetap tampilkan data ringkas yang sudah ada jika detail tiket gagal dimuat
     }
+  }
+}
 
-    const isMarkedCompleted = (
-      (currentTicket && completedTickets.includes(currentTicket)) ||
-      currentTicketStatus === 'Selesai' ||
-      isBookingCompleted ||
-      (activeQueueCompletedFlag && (!currentTicket || currentTicket === lastCompletedTicket))
+// Ambil profil ringkas pasien dari GET /me
+const fetchProfile = async () => {
+  try {
+    const res = await api.get('/me')
+    const me = res.data?.data
+    if (me) {
+      activeUser.value = {
+        ...me,
+        namaLengkap: me.user_nama || 'Pasien',
+        email: me.user_email || '',
+        nik: me.user_nik || '',
+        norm: me.profile?.norm || '',
+      }
+      try {
+        localStorage.setItem('kliniku_active_user', JSON.stringify(activeUser.value))
+      } catch (e) {
+        // ignore
+      }
+    }
+  } catch (err) {
+    console.warn('Gagal mengambil profil pasien dari /me:', err)
+  }
+}
+
+// Ambil antrean pasien & status live tracker dari API
+const fetchQueueStatus = async () => {
+  try {
+    const res = await api.get('/antrean/saya')
+    const list = Array.isArray(res.data?.data) ? res.data.data : []
+    const todayStr = getTodayDateStr()
+    const activeStatuses = ['menunggu_checkin', 'menunggu', 'dipanggil', 'sedang_diperiksa']
+
+    // 1. Cari antrean aktif hari ini
+    const todayActive = list.find(
+      (item) => item.antrean_tanggal === todayStr && activeStatuses.includes(item.antrean_status)
     )
 
-    // Tanggal saat pemeriksaan diselesaikan (format YYYY-MM-DD)
-    const completionDate = completedBookingObj?.tanggalSelesai || lastCompletedDate || getTodayDateStr()
-    const isCompletedToday = isMarkedCompleted && (completionDate === todayStr)
+    if (todayActive) {
+      isQueueCompleted.value = false
+      hasActiveTodayQueue.value = true
 
-    if (isCompletedToday) {
-      // Diselesaikan pada hari yang sama (hari ini): tampilkan card selesai
-      isQueueCompleted.value = true
-      hasActiveTodayQueue.value = false
-      completedQueueData.value = {
-        nomorAntrean: completedBookingObj?.nomorAntrean || currentTicket || lastCompletedTicket || 'D-010',
-        dokter: completedBookingObj?.dokter || activeQueue.value?.dokter || 'dr. Siti Rahma, Sp.A',
-        poli: completedBookingObj?.poli || activeQueue.value?.poli || 'Poli Anak',
-        jamPraktek: completedBookingObj?.jamPraktek || activeQueue.value?.jamPraktek || '09:00 - 13:00 WIB',
-        lokasiRuang: completedBookingObj?.lokasiRuang || activeQueue.value?.lokasiRuang || 'Gedung A, Lt.2 (R. 201)',
-        waktuSelesai: completedBookingObj?.selesaiPada || new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
+      let sedangDipanggil = '-'
+      let sisaAntrean = 0
+
+      try {
+        const liveRes = await api.get(`/antrean/live/${todayActive.antrean_id}`)
+        const liveStatus = liveRes.data?.data?.live_status
+        if (liveStatus) {
+          sedangDipanggil = liveStatus.sedang_dilayani?.antrean_nomor || '-'
+          sisaAntrean = liveStatus.sisa_antrean_di_depan ?? 0
+        }
+      } catch (liveErr) {
+        console.warn('Gagal memuat live tracker antrean:', liveErr)
+      }
+
+      activeQueue.value = {
+        antreanId: todayActive.antrean_id,
+        nomorAntrean: todayActive.antrean_nomor || '-',
+        sedangDipanggil,
+        sisaAntrean,
+        dokter: todayActive.dokter?.nama || '-',
+        poli: todayActive.poli?.poli_nama || '-',
+        jamPraktek: formatJamPraktek(todayActive.jadwal),
+        lokasiRuang: todayActive.poli?.poli_nama || 'Poliklinik KLINIKU',
+        kodeRegistrasi: todayActive.antrean_qr_code || '-',
       }
     } else {
-      // JIKA SUDAH GANTI HARI (completionDate !== todayStr) ATAU BELUM SELESAI:
-      // Tampilan "Pemeriksaan Selesai" HILANG!
-      isQueueCompleted.value = false
+      // 2. Cek apakah ada pemeriksaan hari ini yang sudah berstatus 'selesai'
+      const todayCompleted = list.find(
+        (item) => item.antrean_tanggal === todayStr && item.antrean_status === 'selesai'
+      )
 
-      if (isMarkedCompleted && completionDate !== todayStr) {
-        // Hari sudah berganti, pemeriksaan kemarin sudah selesai.
-        // Antrean kemarin tidak dimunculkan kembali sebagai antrean aktif hari ini.
+      if (todayCompleted) {
+        isQueueCompleted.value = true
         hasActiveTodayQueue.value = false
+        completedQueueData.value = {
+          nomorAntrean: todayCompleted.antrean_nomor || '-',
+          dokter: todayCompleted.dokter?.nama || '-',
+          poli: todayCompleted.poli?.poli_nama || '-',
+          jamPraktek: formatJamPraktek(todayCompleted.jadwal),
+          lokasiRuang: todayCompleted.poli?.poli_nama || 'Poliklinik KLINIKU',
+          waktuSelesai: todayCompleted.waktu_selesai
+            ? `${String(todayCompleted.waktu_selesai).slice(0, 5)} WIB`
+            : 'Hari Ini',
+        }
       } else {
-        // Antrean hari ini belum selesai dan masih aktif berjalan
-        hasActiveTodayQueue.value = true
+        isQueueCompleted.value = false
+        hasActiveTodayQueue.value = false
+        completedQueueData.value = null
       }
     }
-  } catch (e) {
-    console.warn('Error checking queue status in Beranda:', e)
+
+    // 3. Cari jadwal mendatang (tanggal > hari ini & status masih aktif)
+    const futureActiveList = list
+      .filter((item) => item.antrean_tanggal > todayStr && activeStatuses.includes(item.antrean_status))
+      .sort((a, b) => String(a.antrean_tanggal).localeCompare(String(b.antrean_tanggal)))
+
+    if (futureActiveList.length > 0) {
+      const nextBooking = futureActiveList[0]
+      hasUpcomingSchedule.value = true
+      upcomingSchedule.value = {
+        antreanId: nextBooking.antrean_id,
+        dokterUserId: nextBooking.dokter?.dokter_user_id || null,
+        poliId: nextBooking.poli?.poli_id || null,
+        rawTanggal: nextBooking.antrean_tanggal || '',
+        catatan: nextBooking.catatan || '',
+        tanggal: formatDateUpperIndo(nextBooking.antrean_tanggal),
+        jam: nextBooking.jadwal?.jam_mulai
+          ? `${String(nextBooking.jadwal.jam_mulai).slice(0, 5)} WIB`
+          : '-',
+        nomorAntrean: nextBooking.antrean_nomor || '-',
+        dokter: nextBooking.dokter?.nama || '-',
+        poli: nextBooking.poli?.poli_nama || '-',
+        jamPraktek: formatJamPraktek(nextBooking.jadwal),
+        lokasiRuang: nextBooking.poli?.poli_nama || 'Poliklinik KLINIKU',
+        kodeRegistrasi: nextBooking.antrean_qr_code || '-',
+      }
+    } else {
+      hasUpcomingSchedule.value = false
+    }
+  } catch (err) {
+    console.error('Gagal mengambil data antrean dari backend:', err)
+    isQueueCompleted.value = false
+    hasActiveTodayQueue.value = false
+    hasUpcomingSchedule.value = false
   }
 }
 
 let queueCheckInterval = null
 
-onMounted(() => {
-  // Bersihkan data simulasi jika ada
-  try {
-    localStorage.removeItem('kliniku_simulated_date')
-  } catch (e) {
-    // ignore
-  }
-
+onMounted(async () => {
   // Cek apakah ada notifikasi login berhasil dari session
   try {
     const notifyName = sessionStorage.getItem('kliniku_show_login_toast')
@@ -200,16 +495,20 @@ onMounted(() => {
     // ignore
   }
 
+  // Fallback sementara dari localStorage sebelum response /me tiba
   try {
     const saved = localStorage.getItem('kliniku_active_user')
     if (saved) {
       const parsed = JSON.parse(saved)
-      if (parsed && parsed.namaLengkap) {
-        activeUser.value = parsed
+      if (parsed) {
+        activeUser.value = {
+          ...parsed,
+          namaLengkap: parsed.namaLengkap || parsed.user_nama || 'Pasien',
+          email: parsed.email || parsed.user_email || '',
+        }
       }
     }
 
-    // Ambil foto profil jika tersedia
     const savedProfile = localStorage.getItem('kliniku_patient_profile')
     if (savedProfile) {
       const parsedProf = JSON.parse(savedProfile)
@@ -217,63 +516,18 @@ onMounted(() => {
         profilePhoto.value = parsedProf.foto
       }
     }
-
-    // Mengambil riwayat booking pasien dari localStorage jika ada
-    const savedBookings = JSON.parse(localStorage.getItem('kliniku_bookings') || '[]')
-    if (savedBookings.length > 0) {
-      const latest = savedBookings[savedBookings.length - 1]
-
-      // Hitung antrean sedang dipanggil dan sisa antrean secara realistis
-      const match = latest.nomorAntrean ? latest.nomorAntrean.match(/^([A-Za-z]+)-?(\d+)$/) : null
-      let called = 'A-014'
-      let rem = 1
-      if (match) {
-        const prefix = match[1]
-        const num = parseInt(match[2], 10)
-        const calledNum = Math.max(1, num - 1)
-        called = `${prefix}-${String(calledNum).padStart(3, '0')}`
-        rem = num - calledNum
-      }
-
-      activeQueue.value = {
-        nomorAntrean: latest.nomorAntrean || 'A-015',
-        sedangDipanggil: called,
-        sisaAntrean: rem,
-        dokter: latest.dokter || 'dr. Sarah Amanda, Sp.PD',
-        poli: latest.poli || 'Spesialis Penyakit Dalam',
-        jamPraktek: latest.jamPraktek || '09:30 WIB',
-        lokasiRuang: latest.lokasiRuang || 'R. Periksa 02 (Lt.1)',
-        kodeRegistrasi: latest.kodeRegistrasi || 'REC-20261125-A-015'
-      }
-
-      if (savedBookings.length > 1) {
-        const prev = savedBookings[savedBookings.length - 2]
-        upcomingSchedule.value = {
-          tanggal: prev.tanggalFormatted ? prev.tanggalFormatted.toUpperCase() : 'RABU , 04 NOV 2026',
-          jam: prev.jamPraktek ? prev.jamPraktek.split('-')[0].trim() : '14:00 WIB',
-          nomorAntrean: prev.nomorAntrean || 'B-089',
-          dokter: prev.dokter || 'dr. Sarah Amanda, Sp.PD',
-          poli: prev.poli || 'Spesialis Penyakit Dalam',
-          jamPraktek: prev.jamPraktek || '09:30 WIB',
-          lokasiRuang: prev.lokasiRuang || 'R. Periksa 02 (Lt.1)',
-          kodeRegistrasi: prev.kodeRegistrasi || 'REC-20261104-B-089'
-        }
-      }
-    }
-  } catch (err) {
-    console.error('Gagal memuat antrean di Beranda:', err)
+  } catch (e) {
+    // ignore
   }
 
-  // Jalankan cek status antrean
-  checkQueueStatus()
+  // Muat profil pasien & status antrean dari backend
+  await Promise.all([fetchProfile(), fetchQueueStatus()])
 
-  // Pasang listener real-time agar jika admin menandai selesai di tab lain, langsung reaktif
-  window.addEventListener('storage', checkQueueStatus)
-  queueCheckInterval = setInterval(checkQueueStatus, 1500)
+  // Refresh status antrean secara berkala setiap 15 detik
+  queueCheckInterval = setInterval(fetchQueueStatus, 15000)
 })
 
 onUnmounted(() => {
-  window.removeEventListener('storage', checkQueueStatus)
   if (queueCheckInterval) clearInterval(queueCheckInterval)
 })
 </script>
@@ -547,7 +801,7 @@ onUnmounted(() => {
       </section>
 
       <!-- 3. Bagian: Jadwal Mendatang -->
-      <section class="flex flex-col">
+      <section v-if="hasUpcomingSchedule" class="flex flex-col">
         <h2 class="text-[17px] font-extrabold text-[#1F1A1D] tracking-[-0.2px] mb-2.5">Jadwal Mendatang</h2>
 
         <!-- Outer Card Soft Pink (Kontras Lebih Jelas) -->
@@ -760,7 +1014,7 @@ onUnmounted(() => {
           <!-- Info Dokter & Poli -->
           <div class="bg-[#FFF5F9] rounded-xl p-3 border border-[#F8D6E6] mb-3.5">
             <p class="text-[11px] font-bold text-[#8C4B6A] uppercase tracking-wide m-0 mb-1">DOKTER &amp; POLIKLINIK</p>
-            <p class="text-[13px] font-extrabold text-[#1F1A1D] m-0 leading-tight">{{ upcomingSchedule.dokter }}</p>
+            <p class="text-[13px] font-extrabold text-[#1F1A1D] m-0 leading-tight">{{ selectedRescheduleOption?.dokterNama || upcomingSchedule.dokter }}</p>
             <p class="text-[11.5px] text-[#6D314F] font-semibold m-0 mt-0.5">{{ upcomingSchedule.poli }} • {{ upcomingSchedule.lokasiRuang }}</p>
           </div>
 
@@ -771,6 +1025,9 @@ onUnmounted(() => {
               <input
                 type="date"
                 v-model="rescheduleForm.tanggal"
+                :min="rescheduleMinDate"
+                :max="rescheduleMaxDate"
+                @change="rescheduleError = ''"
                 class="w-full bg-[#FCE3EE]/60 border border-[#F2CEDD] rounded-xl p-2.5 text-[12.5px] font-semibold text-[#1F1A1D] outline-none focus:border-[#6D314F] box-border"
               />
             </div>
@@ -779,30 +1036,21 @@ onUnmounted(() => {
               <label class="block text-[11.5px] font-bold text-[#1F1A1D] mb-1">Pilih Jam Praktik</label>
               <div class="grid grid-cols-2 gap-2">
                 <button
+                  v-for="opt in rescheduleScheduleOptions"
+                  :key="opt.dokterUserId"
                   type="button"
-                  @click="rescheduleForm.jam = '09:30 WIB'"
+                  @click="selectRescheduleOption(opt)"
                   :class="[
                     'py-2 px-2.5 rounded-xl text-[11.5px] font-bold border transition-all cursor-pointer',
-                    rescheduleForm.jam.includes('09:30')
+                    String(rescheduleForm.dokterUserId) === String(opt.dokterUserId)
                       ? 'bg-[#6D314F] text-white border-[#6D314F]'
                       : 'bg-white text-[#1F1A1D] border-gray-200 hover:bg-gray-50'
                   ]"
                 >
-                  09:30 WIB (Pagi)
-                </button>
-                <button
-                  type="button"
-                  @click="rescheduleForm.jam = '14:00 WIB'"
-                  :class="[
-                    'py-2 px-2.5 rounded-xl text-[11.5px] font-bold border transition-all cursor-pointer',
-                    rescheduleForm.jam.includes('14:00')
-                      ? 'bg-[#6D314F] text-white border-[#6D314F]'
-                      : 'bg-white text-[#1F1A1D] border-gray-200 hover:bg-gray-50'
-                  ]"
-                >
-                  14:00 WIB (Siang)
+                  {{ opt.label }}
                 </button>
               </div>
+              <p v-if="isLoadingRescheduleDoctors" class="text-[11px] text-[#7E7379] mt-1.5 mb-0">Memuat jadwal dokter...</p>
             </div>
 
             <div>
@@ -816,21 +1064,25 @@ onUnmounted(() => {
             </div>
           </div>
 
+          <p v-if="rescheduleError" class="text-[11.5px] font-bold text-[#DC2626] m-0 mb-3">{{ rescheduleError }}</p>
+
           <!-- Tombol Aksi Modal -->
           <div class="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               @click="isRescheduleModalOpen = false"
-              class="w-full py-2.5 rounded-xl border border-gray-300 bg-white text-gray-700 text-[12.5px] font-bold hover:bg-gray-50 cursor-pointer"
+              :disabled="isRescheduling"
+              class="w-full py-2.5 rounded-xl border border-gray-300 bg-white text-gray-700 text-[12.5px] font-bold hover:bg-gray-50 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               Batal
             </button>
             <button
               type="button"
               @click="saveReschedule"
-              class="w-full py-2.5 rounded-xl bg-[#6D314F] hover:bg-[#55233C] text-white text-[12.5px] font-bold cursor-pointer border-0 shadow-sm transition-all transform active:scale-95"
+              :disabled="isRescheduling || isLoadingRescheduleDoctors"
+              class="w-full py-2.5 rounded-xl bg-[#6D314F] hover:bg-[#55233C] text-white text-[12.5px] font-bold cursor-pointer border-0 shadow-sm transition-all transform active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed"
             >
-              Simpan Perubahan
+              {{ isRescheduling ? 'Menyimpan...' : 'Simpan Perubahan' }}
             </button>
           </div>
         </div>

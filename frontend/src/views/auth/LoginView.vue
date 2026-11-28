@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
+import api from '@/services/api'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
 const router = useRouter()
@@ -10,8 +11,52 @@ const nik = ref('')
 const password = ref('')
 const showPassword = ref(false)
 const errorMessage = ref('')
+const isSubmitting = ref(false)
 const logoLoadError = ref(false)
 const showRegisterCompletedToast = ref(false)
+
+// State Google reCAPTCHA v2
+const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY || '6LfEiisuAAAAAM1dgo05Kv4IqPwYUF5NTWbDUN9V'
+const recaptchaContainerRef = ref(null)
+const recaptchaToken = ref('')
+const recaptchaLoadError = ref(false)
+let recaptchaWidgetId = null
+
+const renderRecaptchaWidget = () => {
+  if (!recaptchaContainerRef.value || !window.grecaptcha?.render || recaptchaWidgetId !== null) {
+    return
+  }
+  try {
+    recaptchaWidgetId = window.grecaptcha.render(recaptchaContainerRef.value, {
+      sitekey: recaptchaSiteKey,
+      callback: (token) => {
+        recaptchaToken.value = token
+        if (errorMessage.value) {
+          errorMessage.value = ''
+        }
+      },
+      'expired-callback': () => {
+        recaptchaToken.value = ''
+      },
+      'error-callback': () => {
+        recaptchaToken.value = ''
+      },
+    })
+  } catch (err) {
+    console.warn('Gagal merender widget reCAPTCHA:', err)
+  }
+}
+
+const resetRecaptchaWidget = () => {
+  recaptchaToken.value = ''
+  if (window.grecaptcha && recaptchaWidgetId !== null) {
+    try {
+      window.grecaptcha.reset(recaptchaWidgetId)
+    } catch (e) {
+      // ignore
+    }
+  }
+}
 
 onMounted(() => {
   try {
@@ -25,11 +70,37 @@ onMounted(() => {
   } catch (e) {
     // ignore
   }
+
+  // Muat script resmi Google reCAPTCHA v2
+  if (window.grecaptcha?.render) {
+    renderRecaptchaWidget()
+  } else {
+    window.onRecaptchaApiLoad = () => {
+      renderRecaptchaWidget()
+    }
+    const existingScript = document.querySelector('script[src*="google.com/recaptcha/api.js"]')
+    if (!existingScript) {
+      const script = document.createElement('script')
+      script.src = 'https://www.google.com/recaptcha/api.js?onload=onRecaptchaApiLoad&render=explicit'
+      script.async = true
+      script.defer = true
+      script.onerror = () => {
+        recaptchaLoadError.value = true
+      }
+      document.head.appendChild(script)
+    }
+  }
 })
 
-// Handle input NIK: hanya menerima angka dan maksimal 16 digit
+onUnmounted(() => {
+  if (window.onRecaptchaApiLoad) {
+    delete window.onRecaptchaApiLoad
+  }
+})
+
+// Handle input NIK/NIP: hanya menerima angka dan maksimal 30 digit
 const handleNikInput = (event) => {
-  const numericOnly = event.target.value.replace(/\D/g, '').slice(0, 16)
+  const numericOnly = event.target.value.replace(/\D/g, '').slice(0, 30)
   nik.value = numericOnly
   event.target.value = numericOnly
 
@@ -52,51 +123,108 @@ const togglePasswordVisibility = () => {
   showPassword.value = !showPassword.value
 }
 
+// Arahkan pengguna sesuai role dari backend (cocok dengan router.js)
+const redirectByRole = (role) => {
+  const normalizedRole = String(role || '').toLowerCase()
+  if (normalizedRole === 'dokter') {
+    router.push('/dokter')
+  } else if (normalizedRole === 'staf' || normalizedRole === 'admin') {
+    router.push('/admin')
+  } else {
+    router.push('/beranda')
+  }
+}
+
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
+}
+
 // Handle submit login
-const handleSubmit = () => {
-  // Validasi: NIK kosong / < 16 digit, atau Password kosong / < 8 karakter
-  if (!nik.value || nik.value.length < 16 || !password.value || password.value.length < 8) {
-    errorMessage.value = 'Data Belum Lengkap!'
+const handleSubmit = async () => {
+  if (isSubmitting.value) return
+
+  if (!nik.value || !password.value) {
+    errorMessage.value = 'NIK/NIP dan kata sandi wajib diisi!'
+    return
+  }
+
+  if (!recaptchaToken.value) {
+    errorMessage.value = 'Silakan centang verifikasi "Saya bukan robot" (reCAPTCHA) terlebih dahulu.'
     return
   }
 
   errorMessage.value = ''
-
-  // Cari data pengguna di localStorage (kliniku_users / kliniku_patient_profile) atau buat default
-  let user = {
-    nik: nik.value,
-    namaLengkap: 'Rahmawati Soebandono',
-    email: 'rahmawati.soebandono@gmail.com'
-  }
+  isSubmitting.value = true
 
   try {
-    const existingUsers = JSON.parse(localStorage.getItem('kliniku_users') || '[]')
-    const userFound = existingUsers.find(u => u.nik === nik.value)
-    if (userFound) {
-      user = userFound
-    } else {
-      const savedProfile = JSON.parse(localStorage.getItem('kliniku_patient_profile') || '{}')
-      if (savedProfile.namaLengkap) {
-        user.namaLengkap = savedProfile.namaLengkap
+    const response = await api.post('/login', {
+      nik: nik.value,
+      password: password.value,
+      recaptcha_token: recaptchaToken.value,
+    })
+
+    const payload = response.data || {}
+    const resData = payload.data || payload
+
+    // Jika backend langsung menerbitkan token & role
+    const token = resData?.authorization?.token || resData?.token || payload?.token
+    const user = resData?.user || payload?.user
+    const role = user?.user_role || user?.role || resData?.role || payload?.role
+
+    if (token) {
+      localStorage.setItem('token', token)
+      if (role) {
+        localStorage.setItem('role', role)
       }
-      if (savedProfile.email) {
-        user.email = savedProfile.email
+      if (user) {
+        localStorage.setItem('kliniku_active_user', JSON.stringify(user))
       }
+      try {
+        sessionStorage.setItem('kliniku_show_login_toast', user?.user_nama || 'Pengguna')
+      } catch (e) {
+        // ignore
+      }
+      redirectByRole(role)
+      return
     }
-    localStorage.setItem('kliniku_active_user', JSON.stringify(user))
+
+    // Jika alur login mewajibkan verifikasi OTP email terlebih dahulu
+    const otpSessionId = resData?.otp_session_id || resData?.request_id
+    if (payload.step === 'otp_verification' || otpSessionId) {
+      try {
+        sessionStorage.setItem(
+          'kliniku_otp_session',
+          JSON.stringify({
+            otp_session_id: otpSessionId,
+            masked_email: resData?.masked_email || '',
+            expires_in: resData?.expires_in || 300,
+            preview_otp: resData?.preview_otp || '',
+          })
+        )
+      } catch (e) {
+        // ignore
+      }
+
+      router.push({
+        path: '/verifikasi-otp',
+        query: resData?.masked_email ? { email: resData.masked_email } : {},
+      })
+      return
+    }
+
+    errorMessage.value = payload?.message || 'Respon server tidak dikenali.'
   } catch (err) {
-    console.error('Gagal menyimpan active user ke localStorage:', err)
+    errorMessage.value = extractApiError(err, 'Login gagal. Periksa kembali NIK/NIP dan kata sandi Anda.')
+    resetRecaptchaWidget()
+  } finally {
+    isSubmitting.value = false
   }
-
-  // Set flag session untuk toast notifikasi di beranda
-  try {
-    sessionStorage.setItem('kliniku_show_login_toast', user.namaLengkap || 'Pasien')
-  } catch (e) {
-    // ignore
-  }
-
-  // Langsung navigasi ke Beranda (notifikasi login berhasil akan tampil di bagian atas beranda)
-  router.push('/beranda')
 }
 
 // Fallback jika lupa kata sandi diklik
@@ -255,19 +383,19 @@ const handleForgotPassword = () => {
                   <line x1="14" y1="13" x2="18" y2="13" />
                   <line x1="6" y1="16" x2="10" y2="16" />
                 </svg>
-                <span>NIK (Nomor Induk Kependudukan)</span>
+                <span>NIK / NIP</span>
               </label>
-              <span class="text-[12px] text-[#8E8489] font-medium">16 digit</span>
+              <span class="text-[12px] text-[#8E8489] font-medium">16–30 digit</span>
             </div>
 
             <input
               id="nik-input"
               type="text"
               inputmode="numeric"
-              maxlength="16"
+              maxlength="30"
               :value="nik"
               @input="handleNikInput"
-              placeholder="317xxxxxxxxxxxxx"
+              placeholder="Masukkan NIK atau NIP Anda"
               autocomplete="username"
               class="w-full bg-[#FCE3EE] border-[1.5px] border-transparent rounded-[10px] px-[15px] py-[13px] text-[13.5px] text-[#2D2428] outline-none box-border transition-colors duration-200 placeholder:text-[#A89DA4] focus:border-[#6D314F] focus:bg-[#FFF2F7]"
             />
@@ -353,11 +481,24 @@ const handleForgotPassword = () => {
             </div>
           </div>
 
+          <!-- Widget Google reCAPTCHA v2 -->
+          <div class="mb-[18px] flex flex-col items-center">
+            <div ref="recaptchaContainerRef"></div>
+            <p v-if="recaptchaLoadError" class="text-[11.5px] text-[#DC2626] mt-1.5 m-0 text-center">
+              Gagal memuat widget reCAPTCHA. Periksa koneksi internet Anda.
+            </p>
+          </div>
+
           <!-- Tombol Submit Masuk -->
-          <button type="submit" class="w-full bg-[#6D314F] text-white border-0 rounded-[10px] p-[14px_18px] text-[15px] font-bold cursor-pointer flex items-center justify-center gap-2 mt-[22px] transition-all duration-200 hover:bg-[#55233C] active:scale-[0.985] group">
-            <span>Masuk</span>
+          <button
+            type="submit"
+            :disabled="isSubmitting"
+            class="w-full bg-[#6D314F] text-white border-0 rounded-[10px] p-[14px_18px] text-[15px] font-bold cursor-pointer flex items-center justify-center gap-2 mt-[22px] transition-all duration-200 hover:bg-[#55233C] active:scale-[0.985] group disabled:opacity-70 disabled:cursor-not-allowed"
+          >
+            <span>{{ isSubmitting ? 'Memproses...' : 'Masuk' }}</span>
             <!-- Inline SVG Arrow Right -->
             <svg
+              v-if="!isSubmitting"
               class="w-[17px] h-[17px] transition-transform duration-200 group-hover:translate-x-[3px]"
               viewBox="0 0 24 24"
               fill="none"

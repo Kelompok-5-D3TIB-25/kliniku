@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
+import api from '@/services/api'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
 const router = useRouter()
@@ -9,6 +10,7 @@ const router = useRouter()
 const nik = ref('')
 const namaLengkap = ref('')
 const email = ref('')
+const nowa = ref('')
 const tanggalLahir = ref('')
 const alamat = ref('')
 const password = ref('')
@@ -19,6 +21,7 @@ const setuju = ref(false)
 const showPassword = ref(false)
 const showKonfirmasiPassword = ref(false)
 const errorMessage = ref('')
+const isSubmitting = ref(false)
 const logoLoadError = ref(false)
 const dateInputRef = ref(null)
 
@@ -29,10 +32,40 @@ const clearError = () => {
   }
 }
 
-// Format input NIK (hanya angka, maks 16 digit)
-const handleNikInput = (event) => {
+// Ekstrak pesan error dari response API
+const extractApiError = (err, fallback) => {
+  const data = err?.response?.data
+  if (data?.errors && typeof data.errors === 'object') {
+    const firstErr = Object.values(data.errors).flat()[0]
+    if (firstErr) return String(firstErr)
+  }
+  return data?.message || fallback
+}
+
+// Format input NIK (hanya angka, maks 16 digit) & cek ketersediaan NIK
+const handleNikInput = async (event) => {
   const numericOnly = event.target.value.replace(/\D/g, '').slice(0, 16)
   nik.value = numericOnly
+  event.target.value = numericOnly
+  clearError()
+
+  if (numericOnly.length === 16) {
+    try {
+      const res = await api.post('/check-nik', { nik: numericOnly })
+      const nikInfo = res.data?.nik_info
+      if (nikInfo?.birth_date && !tanggalLahir.value) {
+        tanggalLahir.value = nikInfo.birth_date
+      }
+    } catch (err) {
+      errorMessage.value = extractApiError(err, 'NIK tidak valid atau sudah terdaftar.')
+    }
+  }
+}
+
+// Format input Nomor WhatsApp (hanya angka, maks 15 digit)
+const handleNowaInput = (event) => {
+  const numericOnly = event.target.value.replace(/\D/g, '').slice(0, 15)
+  nowa.value = numericOnly
   event.target.value = numericOnly
   clearError()
 }
@@ -48,14 +81,17 @@ const openDatePicker = () => {
   }
 }
 
-// Submit Registrasi
-const handleSubmit = () => {
+// Submit Registrasi ke backend
+const handleSubmit = async () => {
+  if (isSubmitting.value) return
+
   // 1. Cek jika ada field wajib yang masih kosong, NIK < 16 digit, atau checkbox belum dicentang
   if (
     !nik.value ||
     nik.value.length < 16 ||
     !namaLengkap.value.trim() ||
     !email.value.trim() ||
+    !nowa.value.trim() ||
     !tanggalLahir.value ||
     !alamat.value.trim() ||
     !password.value ||
@@ -89,40 +125,34 @@ const handleSubmit = () => {
     return
   }
 
-  // Validasi Berhasil - Simpan ke localStorage (kliniku_users)
-  try {
-    const existingUsers = JSON.parse(localStorage.getItem('kliniku_users') || '[]')
-    const newUser = {
-      nik: nik.value,
-      namaLengkap: namaLengkap.value.trim(),
-      email: email.value.trim(),
-      tanggalLahir: tanggalLahir.value,
-      alamat: alamat.value.trim(),
-      password: password.value
-    }
-    const index = existingUsers.findIndex(u => u.nik === nik.value)
-    if (index >= 0) {
-      existingUsers[index] = newUser
-    } else {
-      existingUsers.push(newUser)
-    }
-    localStorage.setItem('kliniku_users', JSON.stringify(existingUsers))
-  } catch (err) {
-    console.error('Gagal menyimpan user ke localStorage:', err)
-  }
-
   errorMessage.value = ''
-  // Pendaftaran berhasil, set session flag dan arahkan ke halaman verifikasi OTP
-  try {
-    sessionStorage.setItem('kliniku_register_success', 'true')
-  } catch (e) {
-    // ignore
-  }
+  isSubmitting.value = true
 
-  router.push({
-    path: '/verifikasi-otp',
-    query: { email: email.value.trim() }
-  })
+  try {
+    await api.post('/register', {
+      nik: nik.value,
+      nama: namaLengkap.value.trim(),
+      email: email.value.trim(),
+      nowa: nowa.value.trim(),
+      tgllahir: tanggalLahir.value,
+      alamat: alamat.value.trim(),
+      password: password.value,
+      password_confirmation: konfirmasiPassword.value,
+    })
+
+    try {
+      sessionStorage.setItem('kliniku_register_completed', 'true')
+    } catch (e) {
+      // ignore
+    }
+
+    router.push('/login')
+  } catch (err) {
+    errorMessage.value = extractApiError(err, 'Pendaftaran gagal. Silakan periksa kembali data Anda.')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } finally {
+    isSubmitting.value = false
+  }
 }
 </script>
 
@@ -295,7 +325,38 @@ const handleSubmit = () => {
             />
           </div>
 
-          <!-- Field 4: Tanggal Lahir -->
+          <!-- Field 4: Nomor WhatsApp -->
+          <div class="mb-[17px]">
+            <label for="reg-nowa" class="flex items-center gap-[7px] text-[#2D2428] text-[13px] font-bold mb-2 cursor-pointer max-[360px]:text-[12px]">
+              <!-- Inline SVG Phone / WhatsApp -->
+              <svg
+                class="w-4 h-4 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#6D314F"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+              </svg>
+              <span>Nomor WhatsApp <span class="text-[#DC2626] ml-0.5 font-bold">*</span></span>
+            </label>
+
+            <input
+              id="reg-nowa"
+              type="tel"
+              inputmode="numeric"
+              maxlength="15"
+              :value="nowa"
+              @input="handleNowaInput"
+              placeholder="Contoh: 081234567890"
+              autocomplete="tel"
+              class="w-full bg-[#FCE3EE] border-[1.5px] border-transparent rounded-[10px] px-[14px] py-[12.5px] text-[13.5px] text-[#2D2428] outline-none box-border transition-colors duration-200 placeholder:text-[#A89DA4] focus:border-[#6D314F] focus:bg-[#FFF2F7]"
+            />
+          </div>
+
+          <!-- Field 5: Tanggal Lahir -->
           <div class="mb-[17px]">
             <label for="reg-tgl" class="flex items-center gap-[7px] text-[#2D2428] text-[13px] font-bold mb-2 cursor-pointer max-[360px]:text-[12px]">
               <!-- Inline SVG Calendar -->
@@ -528,10 +589,15 @@ const handleSubmit = () => {
           </label>
 
           <!-- Tombol Submit Daftar Sekarang -->
-          <button type="submit" class="w-full bg-[#6D314F] text-white border-0 rounded-[10px] p-[14px_18px] text-[15px] font-bold cursor-pointer flex items-center justify-center gap-2 transition-all duration-200 hover:bg-[#55233C] active:scale-[0.985] group">
-            <span>Daftar Sekarang</span>
+          <button
+            type="submit"
+            :disabled="isSubmitting"
+            class="w-full bg-[#6D314F] text-white border-0 rounded-[10px] p-[14px_18px] text-[15px] font-bold cursor-pointer flex items-center justify-center gap-2 transition-all duration-200 hover:bg-[#55233C] active:scale-[0.985] group disabled:opacity-70 disabled:cursor-not-allowed"
+          >
+            <span>{{ isSubmitting ? 'Mendaftar...' : 'Daftar Sekarang' }}</span>
             <!-- Inline SVG Arrow Right -->
             <svg
+              v-if="!isSubmitting"
               class="w-[17px] h-[17px] transition-transform duration-200 group-hover:translate-x-[3px]"
               viewBox="0 0 24 24"
               fill="none"
