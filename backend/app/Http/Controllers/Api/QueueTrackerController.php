@@ -237,11 +237,13 @@ class QueueTrackerController extends Controller
                 ->where('antrean_status', 'menunggu')
                 ->count();
 
+            $namaLoket = 'Loket ' . $poli->poli_id;
             $ttsText = null;
             if ($active) {
                 $ttsText = sprintf(
-                    'Nomor antrean %s, silakan menuju ke %s.',
+                    'Nomor antrean %s, silakan menuju %s, %s.',
                     $active->antrean_nomor,
+                    $namaLoket,
                     $poli->poli_nama
                 );
             }
@@ -249,6 +251,7 @@ class QueueTrackerController extends Controller
             return [
                 'poli_id' => $poli->poli_id,
                 'poli_nama' => $poli->poli_nama,
+                'nama_loket' => $namaLoket,
                 'nomor_dipanggil' => $active?->antrean_nomor ?? '-',
                 'antrean_id' => $active?->antrean_id ?? null,
                 'status' => $active?->antrean_status ?? 'standby',
@@ -269,18 +272,42 @@ class QueueTrackerController extends Controller
 
         $globalTts = null;
         if ($latestCalled) {
+            $latestLoket = $latestCalled->antrean_poli_id ? ('Loket ' . $latestCalled->antrean_poli_id) : 'Loket';
             $globalTts = [
                 'antrean_id' => $latestCalled->antrean_id,
                 'antrean_nomor' => $latestCalled->antrean_nomor,
                 'poli_nama' => $latestCalled->poli->poli_nama ?? '',
+                'nama_loket' => $latestLoket,
                 'teks_panggilan' => sprintf(
-                    'Nomor antrean %s, silakan menuju %s.',
+                    'Nomor antrean %s, silakan menuju %s, %s.',
                     $latestCalled->antrean_nomor,
+                    $latestLoket,
                     $latestCalled->poli->poli_nama ?? 'Poliklinik'
                 ),
                 'waktu_panggil' => $latestCalled->antrean_waktu_panggil?->format('Y-m-d H:i:s'),
             ];
         }
+
+        // Daftar antrean berikutnya yang berstatus menunggu hari ini
+        $daftarBerikutnya = Antrean::with(['poli', 'dokter.user'])
+            ->where('antrean_tanggal', $today)
+            ->where('antrean_status', 'menunggu')
+            ->orderBy('antrean_angka', 'asc')
+            ->orderBy('antrean_id', 'asc')
+            ->limit(10)
+            ->get()
+            ->map(function ($a) {
+                return [
+                    'antrean_id' => $a->antrean_id,
+                    'antrean_nomor' => $a->antrean_nomor,
+                    'antrean_angka' => $a->antrean_angka,
+                    'poli_id' => $a->antrean_poli_id,
+                    'poli_nama' => $a->poli->poli_nama ?? null,
+                    'nama_loket' => $a->antrean_poli_id ? ('Loket ' . $a->antrean_poli_id) : 'Loket',
+                    'dokter_nama' => $a->dokter->user->user_nama ?? null,
+                    'status' => $a->antrean_status,
+                ];
+            });
 
         return response()->json([
             'status' => 'success',
@@ -289,6 +316,7 @@ class QueueTrackerController extends Controller
                 'timestamp' => Carbon::now()->toIso8601String(),
                 'display_poli' => $displayData,
                 'panggilan_terbaru' => $globalTts,
+                'daftar_antrean_berikutnya' => $daftarBerikutnya,
             ],
         ], 200);
     }

@@ -58,6 +58,17 @@ class LaporanController extends Controller
         $dailyBreakdown = $allRecords->groupBy(fn ($item) => $item->antrean_tanggal->format('Y-m-d'))->map->count();
 
         $rows = $allRecords->map(function ($a) {
+            $tglLahir = $a->pasien?->pasien_tgllahir;
+            $usia = null;
+            if (!empty($tglLahir)) {
+                try {
+                    $usia = Carbon::parse($tglLahir)->age;
+                } catch (\Throwable $e) {
+                    $usia = null;
+                }
+            }
+            $nik = $a->pasien->user->user_nik ?? null;
+
             return [
                 'antrean_id' => $a->antrean_id,
                 'tanggal' => $a->antrean_tanggal->format('Y-m-d'),
@@ -66,7 +77,11 @@ class LaporanController extends Controller
                 'jenis' => $a->antrean_jenis,
                 'status' => $a->antrean_status,
                 'norm' => $a->pasien->pasien_norm ?? null,
+                'user_nik' => $nik,
+                'nik' => $nik,
                 'nama_pasien' => $a->pasien->user->user_nama ?? 'Pasien Walk-in',
+                'usia' => $usia,
+                'jenis_kelamin' => $a->pasien->pasien_jeniskelamin ?? null,
                 'poli' => $a->poli->poli_nama ?? null,
                 'dokter' => $a->dokter->user->user_nama ?? null,
                 'waktu_checkin' => $a->antrean_waktu_checkin?->format('H:i:s'),

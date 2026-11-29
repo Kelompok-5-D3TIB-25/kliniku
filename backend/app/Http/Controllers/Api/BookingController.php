@@ -37,6 +37,7 @@ class BookingController extends Controller
         $dokters = $query->get()->map(function ($dokter) {
             return [
                 'dokter_user_id' => $dokter->dokter_user_id,
+                'nip' => $dokter->dokter_nip,
                 'nama' => $dokter->user->user_nama ?? null,
                 'spesialisasi' => $dokter->dokter_spesialisasi,
                 'sip' => $dokter->dokter_sip,
@@ -374,5 +375,168 @@ class BookingController extends Controller
                 'antrean_status' => $antrean->antrean_status,
             ],
         ], 200);
+    }
+
+    /**
+     * Mengubah jadwal kunjungan (reschedule) tanpa mengganti kode QR e-tiket pasien.
+     */
+    public function ubahJadwal(string $id, Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $antrean = Antrean::find($id);
+        if (!$antrean) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Data antrean tidak ditemukan.',
+            ], 404);
+        }
+
+        if ($user->user_role === 'pasien' && $antrean->antrean_pasien_user_id !== $user->user_id) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Anda tidak memiliki hak untuk mengubah jadwal antrean ini.',
+            ], 403);
+        }
+
+        if ($antrean->antrean_status !== 'menunggu_checkin') {
+            return response()->json([
+                'status' => 'error',
+                'message' => "Jadwal antrean dengan status '{$antrean->antrean_status}' tidak dapat diubah.",
+            ], 422);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'tanggal' => 'required|date_format:Y-m-d',
+            'dokter_user_id' => 'nullable|string|exists:dokter,dokter_user_id',
+            'keluhan' => 'nullable|string|max:500',
+        ], [
+            'tanggal.required' => 'Tanggal kunjungan baru wajib diisi.',
+            'tanggal.date_format' => 'Format tanggal harus YYYY-MM-DD.',
+            'dokter_user_id.exists' => 'Dokter yang dipilih tidak valid.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validasi gagal.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $newTanggal = $request->tanggal;
+        $newDokterUserId = $request->dokter_user_id ?: $antrean->antrean_dokter_user_id;
+
+        // 1. Validasi rentang tanggal H-7 s/d Hari H
+        $windowCheck = $this->quotaEngine->isDateAllowed($newTanggal);
+        if (!$windowCheck['allowed']) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $windowCheck['message'],
+            ], 422);
+        }
+
+        // 2. Cek bentrok dengan antrean aktif lainnya milik pasien di tanggal tujuan (kecuali antrean ini)
+        $conflict = Antrean::where('antrean_pasien_user_id', $user->user_id)
+            ->where('antrean_tanggal', $newTanggal)
+            ->where('antrean_id', '!=', $antrean->antrean_id)
+            ->whereIn('antrean_status', ['menunggu_checkin', 'menunggu', 'dipanggil', 'sedang_diperiksa'])
+            ->first();
+
+        if ($conflict) {
+            return response()->json([
+                'status' => 'error',
+                'message' => "Anda sudah memiliki antrean aktif lain ({$conflict->antrean_nomor}) pada tanggal {$newTanggal}.",
+            ], 422);
+        }
+
+        try {
+            $updated = DB::transaction(function () use ($antrean, $newDokterUserId, $newTanggal, $request) {
+                $lockedAntrean = Antrean::where('antrean_id', $antrean->antrean_id)->lockForUpdate()->firstOrFail();
+                $oldTanggal = $lockedAntrean->antrean_tanggal->format('Y-m-d');
+                $oldPoliId = $lockedAntrean->antrean_poli_id;
+                $isSameSlot = ($newDokterUserId === $lockedAntrean->antrean_dokter_user_id && $newTanggal === $oldTanggal);
+
+                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($newDokterUserId, $newTanggal);
+
+                if (!isset($quotaStatus['jadwal'])) {
+                    throw new \DomainException($quotaStatus['message']);
+                }
+
+                // Jika pindah dokter/tanggal, pastikan slot baru tersedia
+                if (!$isSameSlot && !$quotaStatus['available']) {
+                    throw new \DomainException($quotaStatus['message']);
+                }
+
+                $targetDokter = Dokter::with('poli')->findOrFail($newDokterUserId);
+
+                // Jika tanggal atau poliklinik berubah, terbitkan nomor antrean berurutan untuk tanggal/poli baru
+                if ($newTanggal !== $oldTanggal || $targetDokter->dokter_poli_id !== $oldPoliId) {
+                    $queueData = $this->quotaEngine->allocateQueueNumber($targetDokter->dokter_poli_id, $newTanggal);
+                    $lockedAntrean->antrean_nomor = $queueData['antrean_nomor'];
+                    $lockedAntrean->antrean_angka = $queueData['antrean_angka'];
+                }
+
+                // Kode QR e-tiket tetap dipertahankan agar tidak berubah
+                $lockedAntrean->antrean_dokter_user_id = $newDokterUserId;
+                $lockedAntrean->antrean_poli_id = $targetDokter->dokter_poli_id;
+                $lockedAntrean->antrean_jadwal_id = $quotaStatus['jadwal']->jadwal_id;
+                $lockedAntrean->antrean_tanggal = $newTanggal;
+                if ($request->filled('keluhan')) {
+                    $lockedAntrean->antrean_catatan = $request->keluhan;
+                }
+                $lockedAntrean->save();
+
+                return $lockedAntrean;
+            });
+
+            $updated->load(['dokter.user', 'poli', 'pasien.user', 'jadwal']);
+
+            if (!empty($user->user_email)) {
+                try {
+                    Mail::to($user->user_email)->send(new BookingConfirmedMail($updated));
+                } catch (\Throwable $mailError) {
+                    Log::error("Gagal mengirim email pembaruan jadwal antrean #{$updated->antrean_id}: " . $mailError->getMessage());
+                }
+            }
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Jadwal kunjungan berhasil diubah tanpa mengubah kode QR e-tiket Anda.',
+                'data' => [
+                    'antrean_id' => $updated->antrean_id,
+                    'antrean_nomor' => $updated->antrean_nomor,
+                    'antrean_angka' => $updated->antrean_angka,
+                    'antrean_tanggal' => $updated->antrean_tanggal->format('Y-m-d'),
+                    'antrean_status' => $updated->antrean_status,
+                    'antrean_qr_code' => $updated->antrean_qr_code,
+                    'poli' => [
+                        'poli_id' => $updated->poli->poli_id,
+                        'poli_nama' => $updated->poli->poli_nama,
+                    ],
+                    'dokter' => [
+                        'dokter_user_id' => $updated->dokter->dokter_user_id,
+                        'nama' => $updated->dokter->user->user_nama ?? null,
+                        'spesialisasi' => $updated->dokter->dokter_spesialisasi,
+                    ],
+                    'jadwal' => [
+                        'jam_mulai' => $updated->jadwal->jadwal_jammulai ?? null,
+                        'jam_selesai' => $updated->jadwal->jadwal_jamselesai ?? null,
+                    ],
+                    'catatan' => $updated->antrean_catatan,
+                ],
+            ], 200);
+        } catch (\DomainException $de) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $de->getMessage(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('Error ubah jadwal antrean: ' . $e->getMessage());
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Terjadi kesalahan sistem saat mengubah jadwal kunjungan: ' . $e->getMessage(),
+            ], 500);
+        }
     }
 }
