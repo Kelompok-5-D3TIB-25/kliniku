@@ -30,6 +30,7 @@ class QueueTrackerTest extends TestCase
                     '*' => [
                         'poli_id',
                         'poli_nama',
+                        'nama_loket',
                         'nomor_dipanggil',
                         'antrean_id',
                         'status',
@@ -40,6 +41,7 @@ class QueueTrackerTest extends TestCase
                         'total_antrean',
                     ],
                 ],
+                'daftar_antrean_berikutnya',
             ],
         ]);
     }

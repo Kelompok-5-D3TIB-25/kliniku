@@ -273,4 +273,78 @@ class AuthLoginTest extends TestCase
             'message' => 'Logout berhasil. Sesi Anda telah diakhiri.',
         ]);
     }
+
+    public function test_authenticated_patient_can_update_profile(): void
+    {
+        $user = User::findOrFail('USR-PAS-0001');
+        $originalNama = $user->user_nama;
+        $originalNowa = $user->user_nowa;
+        $originalAlamat = $user->pasien->pasien_alamat;
+
+        $token = app(JwtService::class)->generateToken($user);
+
+        try {
+            $response = $this->withHeader('Authorization', 'Bearer ' . $token)
+                ->putJson('/api/me', [
+                    'nama' => 'Yusuf Hidayat Updated',
+                    'nowa' => '6281234567899',
+                    'alamat' => 'Jl. Jenderal Sudirman No. 99, Surakarta',
+                ]);
+
+            $response->assertStatus(200);
+            $response->assertJson([
+                'success' => true,
+                'data' => [
+                    'user_id' => 'USR-PAS-0001',
+                    'user_nama' => 'Yusuf Hidayat Updated',
+                    'user_nowa' => '081234567899',
+                    'profile' => [
+                        'alamat' => 'Jl. Jenderal Sudirman No. 99, Surakarta',
+                    ],
+                ],
+            ]);
+        } finally {
+            User::where('user_id', 'USR-PAS-0001')->update([
+                'user_nama' => $originalNama,
+                'user_nowa' => $originalNowa,
+            ]);
+            \App\Models\Pasien::where('pasien_user_id', 'USR-PAS-0001')->update([
+                'pasien_alamat' => $originalAlamat,
+            ]);
+        }
+    }
+
+    public function test_authenticated_user_can_change_password_with_valid_current_password(): void
+    {
+        $user = User::findOrFail('USR-PAS-0001');
+        $originalHash = $user->user_password;
+        $user->update(['user_password' => \Illuminate\Support\Facades\Hash::make('OldPassword123!')]);
+
+        $token = app(JwtService::class)->generateToken($user);
+
+        // Wrong current password should fail
+        $failRes = $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->putJson('/api/me/password', [
+                'current_password' => 'WrongPassword!',
+                'password' => 'NewPassword123!',
+                'password_confirmation' => 'NewPassword123!',
+            ]);
+        $failRes->assertStatus(422);
+
+        // Correct current password should succeed
+        $okRes = $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->putJson('/api/me/password', [
+                'current_password' => 'OldPassword123!',
+                'password' => 'NewPassword123!',
+                'password_confirmation' => 'NewPassword123!',
+            ]);
+        $okRes->assertStatus(200);
+        $okRes->assertJson(['success' => true]);
+
+        $user->refresh();
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('NewPassword123!', $user->user_password));
+
+        // Restore original password hash
+        $user->update(['user_password' => $originalHash]);
+    }
 }

@@ -11,10 +11,12 @@ use App\Services\RecaptchaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class LoginController extends Controller
 {
@@ -352,6 +354,169 @@ class LoginController extends Controller
                 'user_status' => $user->user_status,
                 'profile' => $this->buildProfileData($user),
             ],
+        ], 200);
+    }
+
+    /**
+     * Update Current Authenticated User Profile (Protected - PUT /me).
+     */
+    public function updateProfile(Request $request): JsonResponse
+    {
+        /** @var User|null $user */
+        $user = $request->user();
+
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pengguna tidak terotentikasi.',
+            ], 401);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'nama' => ['sometimes', 'required', 'string', 'max:150'],
+            'nowa' => ['sometimes', 'required', 'string', 'min:9', 'max:15'],
+            'email' => [
+                'nullable',
+                'email',
+                'max:100',
+                Rule::unique('user', 'user_email')->ignore($user->user_id, 'user_id'),
+            ],
+            'alamat' => ['nullable', 'string', 'max:255'],
+            'tgllahir' => ['nullable', 'date_format:Y-m-d'],
+            'jeniskelamin' => ['nullable', 'in:Laki-laki,Perempuan'],
+            'nobpjs' => ['nullable', 'string', 'max:30'],
+            'goldarah' => ['nullable', 'in:A,B,AB,O'],
+            'alergiobat' => ['nullable', 'string', 'max:255'],
+        ], [
+            'nama.required' => 'Nama lengkap tidak boleh kosong.',
+            'nowa.required' => 'Nomor WhatsApp wajib diisi.',
+            'nowa.min' => 'Nomor WhatsApp minimal 9 digit.',
+            'email.email' => 'Format alamat email tidak valid.',
+            'email.unique' => 'Alamat email sudah digunakan oleh akun lain.',
+            'tgllahir.date_format' => 'Format tanggal lahir harus YYYY-MM-DD.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validasi gagal.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        DB::transaction(function () use ($request, $user) {
+            if ($request->filled('nama')) {
+                $user->user_nama = trim((string) $request->input('nama'));
+            }
+
+            if ($request->filled('nowa')) {
+                $nowa = preg_replace('/[^0-9]/', '', (string) $request->input('nowa'));
+                if (str_starts_with($nowa, '62')) {
+                    $nowa = '0' . substr($nowa, 2);
+                }
+                $user->user_nowa = $nowa;
+            }
+
+            if ($request->exists('email')) {
+                $email = trim((string) $request->input('email'));
+                $user->user_email = $email !== '' ? $email : null;
+            }
+
+            $user->save();
+
+            if ($user->user_role === 'pasien' && $user->pasien) {
+                $pasien = $user->pasien;
+
+                if ($request->exists('alamat') && $request->input('alamat') !== null) {
+                    $pasien->pasien_alamat = trim((string) $request->input('alamat'));
+                }
+                if ($request->filled('tgllahir')) {
+                    $pasien->pasien_tgllahir = $request->input('tgllahir');
+                }
+                if ($request->filled('jeniskelamin')) {
+                    $pasien->pasien_jeniskelamin = $request->input('jeniskelamin');
+                }
+                if ($request->exists('nobpjs')) {
+                    $pasien->pasien_nobpjs = $request->input('nobpjs');
+                }
+                if ($request->filled('goldarah')) {
+                    $pasien->pasien_goldarah = $request->input('goldarah');
+                }
+                if ($request->exists('alergiobat')) {
+                    $pasien->pasien_alergiobat = $request->input('alergiobat');
+                }
+
+                $pasien->save();
+            }
+        });
+
+        $user->refresh()->load(['pasien.poli', 'dokter.poli', 'staf']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Profil akun Anda berhasil diperbarui.',
+            'data' => [
+                'user_id' => $user->user_id,
+                'user_role' => $user->user_role,
+                'user_nama' => $user->user_nama,
+                'user_nik' => $user->user_nik,
+                'user_nowa' => $user->user_nowa,
+                'user_email' => $user->user_email,
+                'user_status' => $user->user_status,
+                'profile' => $this->buildProfileData($user),
+            ],
+        ], 200);
+    }
+
+    /**
+     * Change Password for Current Authenticated User (Protected - PUT /me/password).
+     */
+    public function changePassword(Request $request): JsonResponse
+    {
+        /** @var User|null $user */
+        $user = $request->user();
+
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pengguna tidak terotentikasi.',
+            ], 401);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'current_password' => ['required', 'string'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ], [
+            'current_password.required' => 'Kata sandi lama wajib diisi.',
+            'password.required' => 'Kata sandi baru wajib diisi.',
+            'password.min' => 'Kata sandi baru minimal 8 karakter.',
+            'password.confirmed' => 'Konfirmasi kata sandi baru tidak cocok.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validasi gagal.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        if (!Hash::check((string) $request->input('current_password'), $user->user_password)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Kata sandi lama yang Anda masukkan tidak sesuai.',
+                'errors' => [
+                    'current_password' => ['Kata sandi lama tidak sesuai.'],
+                ],
+            ], 422);
+        }
+
+        $user->user_password = Hash::make((string) $request->input('password'));
+        $user->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Kata sandi akun Anda berhasil diperbarui.',
         ], 200);
     }
 

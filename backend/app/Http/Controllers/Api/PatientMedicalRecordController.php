@@ -24,7 +24,7 @@ class PatientMedicalRecordController extends Controller
             ], 403);
         }
 
-        $records = RekamMedis::with(['dokter.user', 'poli'])
+        $records = RekamMedis::with(['dokter.user', 'poli', 'pasien.user'])
             ->where('rekam_medis_pasien_user_id', $user->user_id)
             ->orderBy('rekam_medis_tanggal', 'desc')
             ->orderBy('rekam_medis_id', 'desc')
@@ -34,6 +34,11 @@ class PatientMedicalRecordController extends Controller
             return [
                 'rekam_medis_id' => $r->rekam_medis_id,
                 'tanggal' => $r->rekam_medis_tanggal->format('Y-m-d'),
+                'pasien' => [
+                    'user_id' => $r->pasien->pasien_user_id ?? null,
+                    'norm' => $r->pasien->pasien_norm ?? null,
+                    'nama' => $r->pasien->user->user_nama ?? null,
+                ],
                 'poli' => [
                     'poli_id' => $r->poli->poli_id ?? null,
                     'poli_nama' => $r->poli->poli_nama ?? null,
@@ -48,6 +53,7 @@ class PatientMedicalRecordController extends Controller
                 'tanda_vital' => $r->rekam_medis_tanda_vital,
                 'tindakan' => $r->rekam_medis_tindakan,
                 'resep_obat' => $r->rekam_medis_resep_obat,
+                'catatan_dokter' => $r->rekam_medis_catatan_dokter,
                 'waktu_pemeriksaan' => $r->created_at?->format('Y-m-d H:i:s'),
             ];
         });
@@ -90,6 +96,11 @@ class PatientMedicalRecordController extends Controller
             'data' => [
                 'rekam_medis_id' => $record->rekam_medis_id,
                 'tanggal' => $record->rekam_medis_tanggal->format('Y-m-d'),
+                'pasien' => [
+                    'user_id' => $record->pasien->pasien_user_id ?? null,
+                    'norm' => $record->pasien->pasien_norm ?? null,
+                    'nama' => $record->pasien->user->user_nama ?? null,
+                ],
                 'poli' => [
                     'poli_id' => $record->poli->poli_id ?? null,
                     'poli_nama' => $record->poli->poli_nama ?? null,
@@ -104,6 +115,7 @@ class PatientMedicalRecordController extends Controller
                 'tanda_vital' => $record->rekam_medis_tanda_vital,
                 'tindakan' => $record->rekam_medis_tindakan,
                 'resep_obat' => $record->rekam_medis_resep_obat,
+                'catatan_dokter' => $record->rekam_medis_catatan_dokter,
                 'waktu_pemeriksaan' => $record->created_at?->format('Y-m-d H:i:s'),
             ],
         ], 200);

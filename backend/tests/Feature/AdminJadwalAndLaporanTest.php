@@ -39,7 +39,11 @@ class AdminJadwalAndLaporanTest extends TestCase
                         'jam_mulai',
                         'jam_selesai',
                         'kuota',
+                        'kuota_terpakai',
+                        'sisa_kuota',
+                        'tanggal_referensi',
                         'status',
+                        'keterangan_cuti',
                     ],
                 ],
             ],
@@ -78,11 +82,12 @@ class AdminJadwalAndLaporanTest extends TestCase
 
         $jadwalId = $createResponse->json('data.jadwal_id');
 
-        // 2. Update schedule: change kuota to 35 and status to 'cuti'
+        // 2. Update schedule: change kuota to 35, status to 'cuti', and save keterangan_cuti
         $updateResponse = $this->withHeader('Authorization', 'Bearer ' . $token)
             ->putJson("/api/v1/admin/jadwal/{$jadwalId}", [
                 'kuota' => 35,
                 'status' => 'cuti',
+                'keterangan_cuti' => 'Konferensi Nasional IDI 2026',
             ]);
 
         $updateResponse->assertStatus(200);
@@ -91,6 +96,7 @@ class AdminJadwalAndLaporanTest extends TestCase
             'data' => [
                 'kuota' => 35,
                 'status' => 'cuti',
+                'keterangan_cuti' => 'Konferensi Nasional IDI 2026',
             ],
         ]);
 
@@ -144,5 +150,80 @@ class AdminJadwalAndLaporanTest extends TestCase
         $response->assertStatus(200);
         $this->assertStringContainsString('text/csv', $response->headers->get('Content-Type'));
         $this->assertStringContainsString('attachment; filename=', $response->headers->get('Content-Disposition'));
+    }
+
+    public function test_admin_can_create_new_doctor_account(): void
+    {
+        $token = $this->getStafToken();
+        $uniqueSip = '503/SIP.TEST/' . rand(1000, 9999);
+        $uniqueNip = '198805122026' . rand(100000, 999999);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->postJson('/api/admin/dokter', [
+                'nip' => $uniqueNip,
+                'nama' => 'dr. Test Spesialis Baru',
+                'poli_id' => 1,
+                'sip' => $uniqueSip,
+                'spesialisasi' => 'Dokter Umum',
+                'kuota_harian' => 30,
+            ]);
+
+        $response->assertStatus(201);
+        $response->assertJson([
+            'status' => 'success',
+            'data' => [
+                'nip' => $uniqueNip,
+                'nama' => 'dr. Test Spesialis Baru',
+                'sip' => $uniqueSip,
+                'kuota_harian' => 30,
+                'poli' => [
+                    'poli_id' => 1,
+                ],
+            ],
+        ]);
+
+        $dokterId = $response->json('data.dokter_user_id');
+        $this->assertStringStartsWith('USR-DOC-', $dokterId);
+
+        // Clean up created user (cascades to dokter)
+        User::where('user_id', $dokterId)->delete();
+    }
+
+    public function test_visit_report_includes_user_nik_usia_and_jenis_kelamin(): void
+    {
+        $token = $this->getStafToken();
+        $today = Carbon::today()->toDateString();
+
+        $antrean = Antrean::create([
+            'antrean_nomor' => 'UM-077',
+            'antrean_angka' => 77,
+            'antrean_pasien_user_id' => 'USR-PAS-0001',
+            'antrean_dokter_user_id' => 'USR-DOC-001',
+            'antrean_poli_id' => 1,
+            'antrean_jadwal_id' => 1,
+            'antrean_tanggal' => $today,
+            'antrean_jenis' => 'online',
+            'antrean_status' => 'selesai',
+            'antrean_qr_code' => 'KLN-QR-TESTLAPORAN77',
+        ]);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->getJson("/api/admin/laporan-kunjungan?tanggal_mulai={$today}&tanggal_selesai={$today}");
+
+        $response->assertStatus(200);
+        $response->assertJsonStructure([
+            'data' => [
+                'daftar_kunjungan' => [
+                    '*' => [
+                        'antrean_id',
+                        'user_nik',
+                        'usia',
+                        'jenis_kelamin',
+                    ],
+                ],
+            ],
+        ]);
+
+        $antrean->delete();
     }
 }

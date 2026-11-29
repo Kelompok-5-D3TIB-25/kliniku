@@ -1,123 +1,154 @@
 # Dokumentasi Lengkap API KLINIKU (Backend REST API)
 
-Dokumentasi resmi antarmuka pemrograman aplikasi (API) untuk sistem backend **KLINIKU v1.0** berdasarkan Dokumen Perancangan Perangkat Lunak (DPPL) Kelompok 5 D3 Teknik Informatika SV UNS. Seluruh endpoint dirancang menggunakan arsitektur RESTful JSON dan ditujukan untuk integrasi dengan antarmuka pengguna frontend (Web Pasien, Antarmuka Admin Loket, Portal Dokter Poli, dan Display TV Ruang Tunggu).
+Dokumentasi resmi antarmuka pemrograman aplikasi (API) untuk sistem backend **KLINIKU v1.0** berdasarkan Dokumen Perancangan Perangkat Lunak (DPPL) Kelompok 5 D3 Teknik Informatika SV UNS serta hasil integrasi dengan tim frontend.
 
-Sistem backend ini mengimplementasikan seluruh 9 User Story utama (US-01 s/d US-09), arsitektur keamanan tingkat tinggi (bcrypt, Google reCAPTCHA v2, SMTP Email OTP, enkripsi simetris **AES-256** untuk rekam medis sesuai UU PDP No. 27/2022, rate limiting, dan RBAC), serta penggantian seluruh saluran notifikasi WhatsApp menjadi **SMTP Email Resmi** (`smtp.gmail.com:587 TLS`).
+Seluruh endpoint dirancang menggunakan arsitektur **RESTful JSON** dan tersedia secara identik baik pada prefix versi **`/api/v1/...`** maupun alias root **`/api/...`**.
+
+Sistem backend ini mengimplementasikan seluruh 9 User Story utama (**US-01 s/d US-09**), standar keamanan berlapis (bcrypt, Google reCAPTCHA v2, Email OTP 6-digit, enkripsi simetris **AES-256-CBC** pada rekam medis sesuai UU PDP No. 27/2022, prepared statements PDO/Eloquent, rate limiting, dan RBAC), serta penggantian seluruh saluran notifikasi WhatsApp menjadi **SMTP Email Resmi** (`lintarkertapati@student.uns.ac.id` via `smtp.gmail.com:587 TLS`).
 
 ---
 
 ## Daftar Isi
 1. [Informasi Umum & Konvensi API](#1-informasi-umum--konvensi-api)
-   - [Base URL & Alias](#base-url--alias)
+   - [Base URL & Prefix Kompatibilitas](#base-url--prefix-kompatibilitas)
    - [Header Standar Request](#header-standar-request)
+   - [Konvensi Format Response JSON](#konvensi-format-response-json)
    - [Standar HTTP Status Code](#standar-http-status-code)
    - [Role-Based Access Control (RBAC)](#role-based-access-control-rbac)
-2. [Matriks Endpoint & Pemetaan User Story (DPPL)](#2-matriks-endpoint--pemetaan-user-story-dppl)
+   - [Daftar Poliklinik & Prefix Nomor Antrean](#daftar-poliklinik--prefix-nomor-antrean)
+2. [Matriks Endpoint Lengkap & Pemetaan User Story](#2-matriks-endpoint-lengkap--pemetaan-user-story)
 3. [Katalog Endpoint Lengkap](#3-katalog-endpoint-lengkap)
-   - [3.1 Autentikasi & Akun (US-01)](#31-autentikasi--akun-us-01)
-   - [3.2 Pemesanan Antrean Online & Quota Engine (US-03)](#32-pemesanan-antrean-online--quota-engine-us-03)
-   - [3.3 Live Queue Tracker & Monitor TV Ruang Tunggu (US-02)](#33-live-queue-tracker--monitor-tv-ruang-tunggu-us-02)
-   - [3.4 Admin Loket: QR Check-in & Walk-in Registration (US-08)](#34-admin-loket-qr-check-in--walk-in-registration-us-08)
-   - [3.5 Admin Loket: Pemanggilan Antrean Multi-Channel & TTS (US-04)](#35-admin-loket-pemanggilan-antrean-multi-channel--tts-us-04)
-   - [3.6 Dokter Poli & Rekam Medis Terenkripsi AES-256 (US-05)](#36-dokter-poli--rekam-medis-terenkripsi-aes-256-us-05)
-   - [3.7 Pasien: Riwayat Rekam Medis Mandiri (US-07)](#37-pasien-riwayat-rekam-medis-mandiri-us-07)
-   - [3.8 Admin: Pengelolaan Jadwal Praktik & Kuota Dokter (US-06)](#38-admin-pengelolaan-jadwal-praktik--kuota-dokter-us-06)
+   - [3.1 Autentikasi, Profil & Keamanan Akun (US-01)](#31-autentikasi-profil--keamanan-akun-us-01)
+   - [3.2 Pemesanan Antrean Online, Reschedule & Quota Engine (US-03)](#32-pemesanan-antrean-online-reschedule--quota-engine-us-03)
+   - [3.3 Live Queue Tracker & Monitor Display TV (US-02)](#33-live-queue-tracker--monitor-display-tv-us-02)
+   - [3.4 Admin Loket: Cari Pasien, QR Check-in & Walk-in Registration (US-08)](#34-admin-loket-cari-pasien-qr-check-in--walk-in-registration-us-08)
+   - [3.5 Admin Loket & Dokter: Pemanggilan Antrean Multi-Channel & Kontrol Status (US-04)](#35-admin-loket--dokter-pemanggilan-antrean-multi-channel--kontrol-status-us-04)
+   - [3.6 Dokter Poliklinik: Antrean & Rekam Medis AES-256 (US-05)](#36-dokter-poliklinik-antrean--rekam-medis-aes-256-us-05)
+   - [3.7 Pasien: Portal Mandiri Riwayat Rekam Medis Pribadi (US-07)](#37-pasien-portal-mandiri-riwayat-rekam-medis-pribadi-us-07)
+   - [3.8 Admin: Pengelolaan Akun Dokter, Jadwal Praktik & Kuota (US-06)](#38-admin-pengelolaan-akun-dokter-jadwal-praktik--kuota-us-06)
    - [3.9 Admin: Rekapitulasi Laporan Kunjungan & Export CSV (US-09)](#39-admin-rekapitulasi-laporan-kunjungan--export-csv-us-09)
 4. [Arsitektur Keamanan & Enkripsi Data](#4-arsitektur-keamanan--enkripsi-data)
-5. [Pengujian Otomatis (PHPUnit Test Suite)](#5-pengujian-otomatis-phpunit-test-suite)
+5. [Alur Integrasi Frontend (End-to-End Workflows)](#5-alur-integrasi-frontend-end-to-end-workflows)
+6. [Pengujian Otomatis & Verifikasi Sistem (PHPUnit)](#6-pengujian-otomatis--verifikasi-sistem-phpunit)
 
 ---
 
 ## 1. Informasi Umum & Konvensi API
 
-### Base URL & Alias
+### Base URL & Prefix Kompatibilitas
 - **Base URL Utama (v1)**: `http://localhost:8080/api/v1`
-- **Alias Kompatibilitas**: `http://localhost:8080/api` (contoh: `/api/login` mengarah ke `/api/v1/login`)
-- **Format Data**: JSON (`application/json`)
-- **Karakter Set**: `UTF-8`
+- **Alias Root Kompatibilitas**: `http://localhost:8080/api`
+- Seluruh 52 rute pada `backend/routes/api.php` terdaftar identik di `/api/v1/...` maupun `/api/...`.
 
 ### Header Standar Request
-Untuk semua endpoint berbasis `POST`, `PUT`, dan `PATCH`:
+Untuk seluruh request JSON (`POST`, `PUT`):
 ```http
 Content-Type: application/json
 Accept: application/json
 ```
 
-Untuk endpoint terproteksi autentikasi (Protected via JWT):
+Untuk endpoint terproteksi JWT (`jwt.auth`):
 ```http
 Authorization: Bearer <JWT_TOKEN>
 ```
 
+### Konvensi Format Response JSON
+- **Modul Autentikasi & Profil (`/register`, `/check-nik`, `/polis`, `/login`, `/verify-otp`, `/resend-otp`, `/me`, `/me/password`, `/logout`)**:
+  Menggunakan penanda boolean `"success": true | false`.
+- **Modul Operasional Klinik (`/booking`, `/antrean`, `/display`, `/loket`, `/dokter`, `/pasien`, `/admin`)**:
+  Menggunakan penanda string `"status": "success" | "error"`.
+- **Error Validasi (`422`)**:
+  Selalu menyertakan key `"errors": { "<field>": ["<pesan error>"] }` sehingga frontend dapat membaca pesan spesifik per kolom input.
+
 ### Standar HTTP Status Code
-| Kode Status | Deskripsi | Skenario Penggunaan |
+| Kode Status | Keterangan | Skenario Penggunaan |
 | :--- | :--- | :--- |
-| `200 OK` | Berhasil | Request sukses (baca data, update status, panggilan antrean). |
-| `201 Created` | Berhasil Dibuat | Entitas baru berhasil dibuat (registrasi, booking, rekam medis, jadwal). |
-| `400 Bad Request` | Permintaan Salah | Parameter request tidak lengkap atau tidak dapat diproses. |
-| `401 Unauthorized` | Belum Login / Token Invalid | Token JWT tidak disertakan, kedaluwarsa, atau tanda tangan tidak valid. |
-| `403 Forbidden` | Akses Ditolak (RBAC) | Pengguna tidak memiliki hak akses/peran yang sesuai untuk rute tersebut. |
-| `404 Not Found` | Tidak Ditemukan | ID antrean, dokter, jadwal, atau rekam medis tidak ditemukan. |
-| `410 Gone` | Sesi Kedaluwarsa | Sesi OTP email telah melewati batas waktu (5 menit). |
-| `422 Unprocessable Entity` | Validasi Gagal | Kuota penuh, format input salah, atau aturan bisnis terlanggar. |
-| `429 Too Many Requests` | Rate Limit Terlampaui | Melebihi batas request throttle per menit. |
-| `500 Server Error` | Kesalahan Internal Server | Terjadi pengecualian database atau kegagalan sistem internal. |
+| `200 OK` | Berhasil | Baca data, update profil/jadwal, reschedule, check-in, panggil antrean. |
+| `201 Created` | Berhasil Dibuat | Akun pasien/dokter baru, antrean baru, rekam medis baru, atau jadwal baru. |
+| `401 Unauthorized` | Belum Terotentikasi | Token JWT tidak dikirim, kedaluwarsa, atau kredensial login salah. |
+| `403 Forbidden` | Akses Ditolak (RBAC) | Peran pengguna tidak memiliki wewenang atau mencoba akses data milik pengguna lain. |
+| `404 Not Found` | Data Tidak Ditemukan | ID antrean, dokter, jadwal, NIK pasien, atau rekam medis tidak ditemukan. |
+| `409 Conflict` | Konflik Data | NIK sudah terdaftar pada endpoint `/check-nik`. |
+| `410 Gone` | Sesi Kedaluwarsa | Sesi verifikasi OTP email telah melewati batas waktu berlaku 5 menit. |
+| `422 Unprocessable Entity` | Validasi / Aturan Bisnis Gagal | Input tidak valid, kuota penuh, duplikat antrean, atau status tidak memungkinkan transisi. |
+| `429 Too Many Requests` | Rate Limit Terlampaui | Melebihi batas pemanggilan endpoint per menit (Throttle Middleware). |
+| `500 Server Error` | Kesalahan Internal Server | Gangguan layanan SMTP produksi atau pengecualian server internal. |
 
 ### Role-Based Access Control (RBAC)
-Sistem menggunakan 3 aktor peran utama:
-1. `pasien`: Pasien terdaftar (`USR-PAS-XXXX`). Memiliki akses booking online, jadwal saya, e-tiket, live tracker, dan riwayat rekam medis pribadi.
-2. `dokter`: Dokter poliklinik (`USR-DOC-XXXX`). Memiliki akses daftar pasien hari ini, riwayat medis pasien, dan input rekam medis AES-256.
-3. `staf`: Petugas loket / administrasi (`USR-ADM-XXXX`). Memiliki akses scan QR check-in, pendaftaran walk-in, pemanggilan antrean, manajemen jadwal & kuota dokter, dan rekapitulasi laporan kunjungan.
+Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran utama:
+1. **`pasien`** (`USR-PAS-XXXX`): Cek kuota, booking online, ubah jadwal booking, batal booking, jadwal saya, live tracker, edit profil & ganti password, riwayat medis pribadi.
+2. **`dokter`** (`USR-DOC-XXXX`): Lihat antrean poliklinik hari ini, mulai periksa pasien (`layani`), lihat riwayat medis pasien terdekripsi, input hasil pemeriksaan rekam medis AES-256.
+3. **`staf`** (`USR-ADM-XXXX`): Admin loket — cari pasien lama via NIK/keyword, scan QR check-in, pendaftaran walk-in, panggil/recall/skip/layani/selesai antrean, tambah akun dokter baru, kelola jadwal & kuota dokter + keterangan cuti, laporan kunjungan & export CSV.
+
+### Daftar Poliklinik & Prefix Nomor Antrean
+| `poli_id` | Nama Poliklinik | Prefix Nomor | Format Nomor |
+| :---: | :--- | :---: | :--- |
+| `1` | Poli Umum | `UM` | `UM-001`, `UM-002`, ... |
+| `2` | Poli Geriatri | `GER` | `GER-001`, `GER-002`, ... |
+| `3` | Poli KIA / Anak | `KIA` | `KIA-001`, `KIA-002`, ... |
+| `4` | Poli Gigi & Mulut | `GIG` | `GIG-001`, `GIG-002`, ... |
+| `5` | Poli Kandungan | `KND` | `KND-001`, `KND-002`, ... |
 
 ---
 
-## 2. Matriks Endpoint & Pemetaan User Story (DPPL)
+## 2. Matriks Endpoint Lengkap & Pemetaan User Story
 
-| User Story | Modul / Fitur | Method | Endpoint URL | Akses Peran |
-| :--- | :--- | :--- | :--- | :--- |
-| **US-01** | Registrasi Pasien Baru | `POST` | `/api/v1/register` | Publik |
-| **US-01** | Cek Duplikasi NIK | `POST` | `/api/v1/check-nik` | Publik |
-| **US-01** | Login Pasien & Kirim Email OTP | `POST` | `/api/v1/login` | Publik (Throttle) |
-| **US-01** | Verifikasi Email OTP 6-Digit | `POST` | `/api/v1/verify-otp` | Publik (Throttle) |
-| **US-01** | Kirim Ulang Email OTP | `POST` | `/api/v1/resend-otp` | Publik (Throttle) |
-| **US-01** | Profil Pengguna Login | `GET` | `/api/v1/me` | Authenticated |
-| **US-01** | Logout Pengguna | `POST` | `/api/v1/logout` | Authenticated |
-| **US-03** | Daftar Dokter & Jadwal Praktik | `GET` | `/api/v1/booking/dokter` | Publik / Pasien |
-| **US-03** | Cek Kuota Dokter H-7 s/d Hari H | `POST` | `/api/v1/booking/cek-kuota` | Publik / Pasien |
-| **US-03** | Buat Pemesanan Antrean Online | `POST` | `/api/v1/booking` | `pasien` |
-| **US-03** | Detail E-Tiket QR Code | `GET` | `/api/v1/booking/{id}/tiket` | Authenticated |
-| **US-03** | Batalkan Pemesanan Antrean | `POST` | `/api/v1/booking/{id}/batal` | `pasien` |
-| **US-02** | Jadwal Saya (Antrean Pasien) | `GET` | `/api/v1/antrean/saya` | `pasien` |
-| **US-02** | Live Tracking Real-Time Antrean | `GET` | `/api/v1/antrean/live/{id}` | Publik / Pasien |
-| **US-02** | Daftar Antrean Poli Hari Ini | `GET` | `/api/v1/antrean/poli/{poli_id}/hari-ini` | Publik |
-| **US-02** | Display Monitor TV & Audio TTS | `GET` | `/api/v1/display/tv` | Publik |
-| **US-08** | Verifikasi QR Check-in Loket | `POST` | `/api/v1/loket/checkin-qr` | `staf` |
-| **US-08** | Pendaftaran Pasien Walk-in | `POST` | `/api/v1/loket/pendaftaran-walkin` | `staf` |
-| **US-08** | Monitoring Antrean Loket Hari Ini | `GET` | `/api/v1/loket/antrean-hari-ini` | `staf` |
-| **US-04** | Panggil Antrean (TV TTS + Email) | `POST` | `/api/v1/loket/antrean/{id}/panggil` | `staf` |
-| **US-04** | Panggil Ulang Antrean (Recall) | `POST` | `/api/v1/loket/antrean/{id}/panggil-ulang` | `staf` |
-| **US-04** | Lewati Antrean (Skip) | `POST` | `/api/v1/loket/antrean/{id}/lewati` | `staf` |
-| **US-04** | Update Status Sedang Diperiksa | `POST` | `/api/v1/loket/antrean/{id}/layani` | `staf` |
-| **US-05** | Antrean Pasien Dokter Hari Ini | `GET` | `/api/v1/dokter/antrean-hari-ini` | `dokter` |
-| **US-05** | Riwayat Medis Pasien (Decrypted) | `GET` | `/api/v1/dokter/pasien/{id}/rekam-medis` | `dokter` |
-| **US-05** | Simpan Rekam Medis (AES-256) | `POST` | `/api/v1/dokter/rekam-medis` | `dokter` |
-| **US-07** | Riwayat Medis Mandiri Pasien | `GET` | `/api/v1/pasien/riwayat-medis` | `pasien` |
-| **US-07** | Detail Rekam Medis Pribadi | `GET` | `/api/v1/pasien/riwayat-medis/{id}` | `pasien` |
-| **US-06** | Lihat Jadwal & Kuota Dokter | `GET` | `/api/v1/admin/jadwal` | `staf` |
-| **US-06** | Tambah Jadwal Praktik Dokter | `POST` | `/api/v1/admin/jadwal` | `staf` |
-| **US-06** | Update Jadwal, Kuota & Cuti | `PUT` | `/api/v1/admin/jadwal/{id}` | `staf` |
-| **US-06** | Hapus Jadwal Praktik Dokter | `DELETE` | `/api/v1/admin/jadwal/{id}` | `staf` |
-| **US-09** | Rekapitulasi Laporan Kunjungan | `GET` | `/api/v1/admin/laporan-kunjungan` | `staf` |
-| **US-09** | Export Laporan Kunjungan (CSV) | `GET` | `/api/v1/admin/laporan-kunjungan/export` | `staf` |
+| Story | Fitur / Modul | Method | Endpoint (`/api/...` & `/api/v1/...`) | Middleware / Akses |
+| :--- | :--- | :---: | :--- | :--- |
+| **US-01** | Registrasi Pasien Baru | `POST` | `/register`, `/auth/register` | Publik (`throttle:api`) |
+| **US-01** | Cek Validitas & Ketersediaan NIK | `GET\|POST` | `/check-nik` | Publik (`throttle:api`) |
+| **US-01** | Master Data Poliklinik | `GET` | `/polis` | Publik (`throttle:api`) |
+| **US-01** | Login + reCAPTCHA v2 + Kirim Email OTP | `POST` | `/login`, `/auth/login` | Publik (`throttle:login`) |
+| **US-01** | Verifikasi Email OTP 6-Digit & Terbit JWT | `GET\|POST` | `/verify-otp`, `/auth/verify-otp` | Publik (`throttle:otp`) |
+| **US-01** | Kirim Ulang Kode OTP Email | `POST` | `/resend-otp`, `/auth/resend-otp` | Publik (`throttle:otp_resend`) |
+| **US-01** | Ambil Profil Pengguna Login | `GET` | `/me`, `/auth/me` | `jwt.auth` |
+| **US-01** | Edit Profil Pengguna Login | `PUT` | `/me`, `/auth/me` | `jwt.auth` |
+| **US-01** | Ganti Kata Sandi Pengguna Login | `PUT` | `/me/password`, `/auth/me/password` | `jwt.auth` |
+| **US-01** | Logout Sesi JWT | `POST` | `/logout`, `/auth/logout` | `jwt.auth` |
+| **US-03** | Daftar Dokter & Jadwal Praktik | `GET` | `/booking/dokter` | Publik |
+| **US-03** | Cek Kuota Dokter (H-7 s/d Hari H) | `POST` | `/booking/cek-kuota` | Publik |
+| **US-03** | Buat Pemesanan Antrean Online | `POST` | `/booking` | `jwt.auth`, `role:pasien` |
+| **US-03** | Detail E-Tiket & QR Code | `GET` | `/booking/{id}/tiket` | `jwt.auth` |
+| **US-03** | Ubah Jadwal Booking (Reschedule, QR Tetap) | `PUT` | `/booking/{id}/ubah-jadwal` | `jwt.auth`, `role:pasien` |
+| **US-03** | Batalkan Pemesanan Antrean | `POST` | `/booking/{id}/batal` | `jwt.auth`, `role:pasien` |
+| **US-02** | Jadwal Saya (Daftar Antrean Pasien) | `GET` | `/antrean/saya` | `jwt.auth`, `role:pasien` |
+| **US-02** | Live Queue Tracker Real-Time | `GET` | `/antrean/live/{id}` | Publik |
+| **US-02** | Daftar Antrean Poli Hari Ini | `GET` | `/antrean/poli/{poli_id}/hari-ini` | Publik |
+| **US-02** | Monitor TV Ruang Tunggu & Audio TTS | `GET` | `/display/tv` | Publik |
+| **US-08** | Cari Data Pasien Lama (NIK / Nama / No.RM) | `GET\|POST` | `/loket/pasien/cari`, `/loket/pasien/cari-nik` | `jwt.auth`, `role:staf` |
+| **US-08** | Scan QR Check-in Pasien di Loket | `POST` | `/loket/checkin-qr` | `jwt.auth`, `role:staf` |
+| **US-08** | Pendaftaran Pasien Walk-in & Tiket Termal | `POST` | `/loket/pendaftaran-walkin` | `jwt.auth`, `role:staf` |
+| **US-08** | Monitoring Antrean Loket Hari Ini | `GET` | `/loket/antrean-hari-ini` | `jwt.auth`, `role:staf` |
+| **US-04** | Panggil Antrean (TV TTS + Notif Email) | `POST` | `/loket/antrean/{id}/panggil` | `jwt.auth`, `role:staf` |
+| **US-04** | Panggil Ulang Antrean (Recall) | `POST` | `/loket/antrean/{id}/panggil-ulang` | `jwt.auth`, `role:staf` |
+| **US-04** | Lewati Antrean (Skip) | `POST` | `/loket/antrean/{id}/lewati` | `jwt.auth`, `role:staf` |
+| **US-04/05** | Ubah Status Sedang Diperiksa (`layani`) | `POST` | `/loket/antrean/{id}/layani` | `jwt.auth`, `role:staf,dokter` |
+| **US-04/08** | Tandai Antrean Selesai dari Loket | `POST` | `/loket/antrean/{id}/selesai` | `jwt.auth`, `role:staf` |
+| **US-05** | Mulai Periksa Pasien (Rute Khusus Dokter) | `POST` | `/dokter/antrean/{id}/layani` | `jwt.auth`, `role:dokter` |
+| **US-05** | Daftar Antrean Pasien Dokter Hari Ini | `GET` | `/dokter/antrean-hari-ini` | `jwt.auth`, `role:dokter` |
+| **US-05** | Riwayat Medis Pasien (Decrypted AES-256) | `GET` | `/dokter/pasien/{pasien_user_id}/rekam-medis` | `jwt.auth`, `role:dokter` |
+| **US-05** | Simpan Pemeriksaan & Rekam Medis (AES-256) | `POST` | `/dokter/rekam-medis` | `jwt.auth`, `role:dokter` |
+| **US-07** | Daftar Riwayat Rekam Medis Pribadi Pasien | `GET` | `/pasien/riwayat-medis` | `jwt.auth`, `role:pasien` |
+| **US-07** | Detail Berkas Rekam Medis Pribadi | `GET` | `/pasien/riwayat-medis/{id}` | `jwt.auth`, `role:pasien` |
+| **US-06** | Daftar Dokter Terdaftar (Portal Admin) | `GET` | `/admin/dokter` | `jwt.auth`, `role:staf` |
+| **US-06** | Tambah Akun Dokter Baru (NIP, Nama, Poli, SIP) | `POST` | `/admin/dokter` | `jwt.auth`, `role:staf` |
+| **US-06** | Lihat Jadwal, Kuota & Kuota Terpakai Dokter | `GET` | `/admin/jadwal` | `jwt.auth`, `role:staf` |
+| **US-06** | Tambah Jadwal Praktik Dokter Baru | `POST` | `/admin/jadwal` | `jwt.auth`, `role:staf` |
+| **US-06** | Update Jadwal, Kuota, Status & Alasan Cuti | `PUT` | `/admin/jadwal/{id}` | `jwt.auth`, `role:staf` |
+| **US-06** | Hapus Jadwal Praktik Dokter | `DELETE` | `/admin/jadwal/{id}` | `jwt.auth`, `role:staf` |
+| **US-09** | Rekapitulasi Laporan & Statistik Kunjungan | `GET` | `/admin/laporan-kunjungan` | `jwt.auth`, `role:staf` |
+| **US-09** | Export Rekapitulasi Laporan Format CSV | `GET` | `/admin/laporan-kunjungan/export` | `jwt.auth`, `role:staf` |
 
 ---
 
 ## 3. Katalog Endpoint Lengkap
 
-### 3.1 Autentikasi & Akun (US-01)
+### 3.1 Autentikasi, Profil & Keamanan Akun (US-01)
 
 #### 3.1.1 Registrasi Pasien Baru
-- **Endpoint**: `POST /api/v1/register`
+- **Endpoint**: `POST /api/v1/register` *(alias: `/api/register`, `/api/auth/register`)*
 - **Akses**: Publik
+- **Aturan**: NIK wajib 16 digit unik, password minimal 8 karakter dengan konfirmasi, email unik, dan no. WA otomatis dinormalisasi ke awalan `08...`. Sistem mengekstrak tanggal lahir dan jenis kelamin otomatis dari NIK jika opsional dikosongkan.
 - **Payload Request**:
 ```json
 {
@@ -129,53 +160,115 @@ Sistem menggunakan 3 aktor peran utama:
   "password_confirmation": "Password123!",
   "jeniskelamin": "Laki-laki",
   "tgllahir": "1995-12-09",
-  "alamat": "Jl. Slamet Riyadi No. 45, Solo",
+  "alamat": "Jl. Slamet Riyadi No. 45, Surakarta",
   "nobpjs": "0001234567891",
   "goldarah": "O",
   "alergiobat": "Tidak ada",
   "poli_id": 1
 }
 ```
-- **Response Berhasil (201 Created)**:
+- **Response Berhasil (`201 Created`)**:
 ```json
 {
   "success": true,
-  "message": "Registrasi pasien berhasil. Silakan login untuk melakukan pemesanan antrean.",
+  "message": "Pendaftaran akun pasien berhasil! Nomor Rekam Medis (RM) telah dibuat. Silakan melanjutkan ke halaman login.",
   "data": {
     "user_id": "USR-PAS-0002",
-    "norm": "RM-2026-0002",
-    "nama": "Budi Santoso",
-    "email": "budi.santoso@gmail.com"
+    "user_role": "pasien",
+    "user_nama": "Budi Santoso",
+    "user_nik": "3372020912950001",
+    "user_nowa": "081234567890",
+    "user_email": "budi.santoso@gmail.com",
+    "pasien_norm": "RM-2026-0002",
+    "pasien_jeniskelamin": "Laki-laki",
+    "pasien_tgllahir": "1995-12-09",
+    "pasien_alamat": "Jl. Slamet Riyadi No. 45, Surakarta",
+    "pasien_nobpjs": "0001234567891",
+    "pasien_goldarah": "O",
+    "pasien_alergiobat": "Tidak ada",
+    "poli_nama": "Poli Umum",
+    "created_at": "2026-11-29T06:50:00.000000Z"
+  },
+  "next_step": {
+    "step": 4,
+    "action": "login",
+    "endpoint": "/api/v1/login"
   }
 }
 ```
 
-#### 3.1.2 Login Pasien (Google reCAPTCHA v2 & Kirim Email OTP)
-- **Endpoint**: `POST /api/v1/login`
-- **Akses**: Publik (Throttle: 5 perc/menit)
+#### 3.1.2 Cek Validitas & Ketersediaan NIK
+- **Endpoint**: `GET|POST /api/v1/check-nik` *(alias: `/api/check-nik`)*
+- **Akses**: Publik
+- **Payload Request**: `{ "nik": "3372020912950001" }`
+- **Response Berhasil (`200 OK` - NIK Tersedia)**:
+```json
+{
+  "success": true,
+  "available": true,
+  "message": "NIK valid dan belum terdaftar. Anda dapat melanjutkan pendaftaran.",
+  "nik_info": {
+    "valid": true,
+    "gender": "Laki-laki",
+    "birth_date": "1995-12-09",
+    "age": 30
+  }
+}
+```
+- **Response Duplikat (`409 Conflict`)**:
+```json
+{
+  "success": false,
+  "available": false,
+  "message": "NIK sudah terdaftar dalam sistem KLINIKU. Silakan langsung login dengan NIK Anda."
+}
+```
+
+#### 3.1.3 Master Data Poliklinik
+- **Endpoint**: `GET /api/v1/polis` *(alias: `/api/polis`)*
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "success": true,
+  "data": [
+    { "poli_id": 1, "poli_nama": "Poli Umum", "poli_keterangan": null },
+    { "poli_id": 2, "poli_nama": "Poli Geriatri", "poli_keterangan": null }
+  ]
+}
+```
+
+#### 3.1.4 Login Pasien (reCAPTCHA v2 + Kirim OTP Email)
+- **Endpoint**: `POST /api/v1/login` *(alias: `/api/login`, `/api/auth/login`)*
+- **Throttle**: Maks. 5 percobaan per menit per IP.
 - **Payload Request**:
 ```json
 {
-  "nik": "3372020912950001",
+  "nik": "3372020912254658",
   "password": "Password123!",
-  "recaptcha_token": "TOKEN_RECAPTCHA_DARI_FRONTEND"
+  "recaptcha_token": "03AFcWeA..."
 }
 ```
-- **Response Berhasil (200 OK)**:
+- **Response Berhasil (`200 OK`)**:
 ```json
 {
   "success": true,
-  "message": "Kredensial valid. Kode OTP 6-digit telah dikirimkan ke email Anda (bu***@gmail.com).",
+  "message": "Kredensial dan reCAPTCHA valid. Kode OTP 6 digit telah dikirimkan ke email l***i@student.uns.ac.id.",
+  "step": "otp_verification",
   "data": {
     "otp_session_id": "otp_6f9a8b1c2d3e4f...",
-    "email_masked": "bu***@gmail.com",
-    "expires_in_seconds": 300
+    "request_id": "otp_6f9a8b1c2d3e4f...",
+    "channel": "email",
+    "masked_email": "l***i@student.uns.ac.id",
+    "expires_in": 300,
+    "action_guide": "Buka kotak masuk atau folder spam email l***i@student.uns.ac.id, salin 6 digit kode OTP, lalu verifikasi pada endpoint /api/v1/verify-otp."
   }
 }
 ```
+*(Catatan: pada `APP_ENV=local` atau `testing`, jika port SMTP keluar diblokir firewall, response juga menyertakan `"is_simulation": true` dan `"data.preview_otp"`.)*
 
-#### 3.1.3 Verifikasi Email OTP & Penerbitan JWT
-- **Endpoint**: `POST /api/v1/verify-otp`
+#### 3.1.5 Verifikasi Kode OTP 6-Digit & Terbit JWT
+- **Endpoint**: `GET|POST /api/v1/verify-otp` *(alias: `/api/verify-otp`, `/api/auth/verify-otp`)*
+- **Throttle**: Maks. 10 request per menit.
 - **Payload Request**:
 ```json
 {
@@ -183,46 +276,177 @@ Sistem menggunakan 3 aktor peran utama:
   "otp_code": "824195"
 }
 ```
-- **Response Berhasil (200 OK)**:
+- **Response Berhasil (`200 OK`)**:
 ```json
 {
   "success": true,
-  "message": "Verifikasi OTP berhasil. Selamat datang di KLINIKU.",
+  "message": "Verifikasi OTP email berhasil! Selamat datang di Portal KLINIKU.",
   "data": {
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "token_type": "Bearer",
-    "expires_in": 86400,
+    "status": "verified",
     "user": {
-      "user_id": "USR-PAS-0002",
+      "user_id": "USR-PAS-0001",
       "user_role": "pasien",
-      "user_nama": "Budi Santoso",
-      "user_email": "budi.santoso@gmail.com",
-      "norm": "RM-2026-0002"
+      "user_nama": "Yusuf Hidayat",
+      "user_nik": "3372020912254658",
+      "user_nowa": "081234567890",
+      "user_email": "lintarkertapati@student.uns.ac.id",
+      "user_status": "aktif",
+      "profile": {
+        "norm": "RM-2026-0001",
+        "jeniskelamin": "Laki-laki",
+        "tgllahir": "2025-12-09",
+        "alamat": "Jl. Ir. Sutami No. 36A",
+        "nobpjs": "0001136505587",
+        "goldarah": "O",
+        "alergiobat": null,
+        "poli": "Poli KIA / Anak"
+      }
+    },
+    "authorization": {
+      "token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...",
+      "type": "Bearer",
+      "expires_in": 86400
+    }
+  }
+}
+```
+- **Response Kedaluwarsa (`410 Gone`)**: `{ "success": false, "status": "expired", "message": "..." }`
+- **Response Terkunci setelah 5x salah (`422`)**: `{ "success": false, "status": "locked", "message": "..." }`
+
+#### 3.1.6 Kirim Ulang Kode OTP ke Email
+- **Endpoint**: `POST /api/v1/resend-otp` *(alias: `/api/resend-otp`)*
+- **Throttle**: Maks. 3 request per menit.
+- **Payload Request**: `{ "otp_session_id": "otp_6f9a8b1c2d3e4f..." }`
+
+#### 3.1.7 Ambil & Edit Profil Pengguna Login (`GET / PUT /api/me`)
+- **Ambil Profil**: `GET /api/v1/me` *(alias: `/api/me`, `/api/auth/me`)*
+- **Edit Profil**: `PUT /api/v1/me` *(alias: `/api/me`, `/api/auth/me`)*
+- **Akses**: `Bearer Token` (Semua Role)
+- **Payload Request (`PUT /api/me`)**:
+  Semua field bersifat opsional/partial (field yang dikirim akan diperbarui):
+  | Field | Tipe | Aturan Validasi | Keterangan |
+  | :--- | :--- | :--- | :--- |
+  | `nama` | `string` | `sometimes\|required\|max:150` | Nama lengkap pengguna |
+  | `nowa` | `string` | `sometimes\|required\|min:9\|max:15` | Nomor WhatsApp (dinormalisasi ke `08...`) |
+  | `email` | `string` | `nullable\|email\|max:100\|unique` | Alamat email (mengabaikan user sendiri) |
+  | `alamat` | `string` | `nullable\|max:255` | Alamat domisili pasien |
+  | `tgllahir` | `string` | `nullable\|date_format:Y-m-d` | Tanggal lahir pasien |
+  | `jeniskelamin` | `string` | `nullable\|in:Laki-laki,Perempuan` | Jenis kelamin pasien |
+  | `nobpjs` | `string` | `nullable\|max:30` | Nomor kartu BPJS |
+  | `goldarah` | `string` | `nullable\|in:A,B,AB,O` | Golongan darah |
+  | `alergiobat` | `string` | `nullable\|max:255` | Riwayat alergi obat |
+
+```json
+{
+  "nama": "Yusuf Hidayat",
+  "nowa": "081234567899",
+  "email": "yusuf.hidayat@gmail.com",
+  "tgllahir": "1998-05-12",
+  "alamat": "Jl. Jenderal Sudirman No. 99, Surakarta"
+}
+```
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Profil akun Anda berhasil diperbarui.",
+  "data": {
+    "user_id": "USR-PAS-0001",
+    "user_role": "pasien",
+    "user_nama": "Yusuf Hidayat",
+    "user_nik": "3372020912254658",
+    "user_nowa": "081234567899",
+    "user_email": "yusuf.hidayat@gmail.com",
+    "user_status": "aktif",
+    "profile": {
+      "norm": "RM-2026-0001",
+      "jeniskelamin": "Laki-laki",
+      "tgllahir": "1998-05-12",
+      "alamat": "Jl. Jenderal Sudirman No. 99, Surakarta",
+      "nobpjs": "0001136505587",
+      "goldarah": "O",
+      "alergiobat": null,
+      "poli": "Poli KIA / Anak"
     }
   }
 }
 ```
 
----
-
-### 3.2 Pemesanan Antrean Online & Quota Engine (US-03)
-
-#### 3.2.1 Cek Kuota Dokter H-7 s/d Hari H
-- **Endpoint**: `POST /api/v1/booking/cek-kuota`
-- **Akses**: Publik / Pasien
+#### 3.1.8 Ganti Kata Sandi (`PUT /api/me/password`) & Logout (`POST /api/logout`)
+- **Ganti Password**: `PUT /api/v1/me/password` *(alias: `/api/me/password`, `/api/auth/me/password`)*
+- **Akses**: `Bearer Token` (Semua Role)
 - **Payload Request**:
 ```json
 {
-  "dokter_user_id": "USR-DOC-001",
-  "tanggal": "2026-11-26"
+  "current_password": "PasswordLama123!",
+  "password": "PasswordBaru123!",
+  "password_confirmation": "PasswordBaru123!"
 }
 ```
-- **Response Berhasil (200 OK)**:
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Kata sandi akun Anda berhasil diperbarui."
+}
+```
+- **Response Error Password Lama Salah (`422`)**:
+```json
+{
+  "success": false,
+  "message": "Kata sandi lama yang Anda masukkan tidak sesuai.",
+  "errors": {
+    "current_password": ["Kata sandi lama tidak sesuai."]
+  }
+}
+```
+- **Logout**: `POST /api/v1/logout` *(alias: `/api/logout`)* -> `200 OK`.
+
+---
+
+### 3.2 Pemesanan Antrean Online, Reschedule & Quota Engine (US-03)
+
+#### 3.2.1 Daftar Dokter & Jadwal Praktik
+- **Endpoint**: `GET /api/v1/booking/dokter` *(alias: `/api/booking/dokter`)*
+- **Query Params**: `?poli_id=1` *(opsional)*
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "dokter_user_id": "USR-DOC-001",
+      "nip": "198205122010011001",
+      "nama": "dr. Andi Pratama, Sp.PD",
+      "spesialisasi": "Penyakit Dalam",
+      "sip": "503/SIP.01/DKS/2023",
+      "kuota_harian": 25,
+      "poli": { "poli_id": 1, "poli_nama": "Poli Umum" },
+      "jadwal": [
+        {
+          "jadwal_id": 1,
+          "hari_angka": 1,
+          "hari_nama": "Senin",
+          "jam_mulai": "08:00:00",
+          "jam_selesai": "12:00:00",
+          "kuota": 25,
+          "status": "aktif"
+        }
+      ]
+    }
+  ]
+}
+```
+
+#### 3.2.2 Cek Kuota Dokter H-7 s/d Hari H
+- **Endpoint**: `POST /api/v1/booking/cek-kuota` *(alias: `/api/booking/cek-kuota`)*
+- **Payload Request**: `{ "dokter_user_id": "USR-DOC-001", "tanggal": "2026-11-30" }`
+- **Response Berhasil (`200 OK`)**:
 ```json
 {
   "status": "success",
   "data": {
-    "tanggal": "2026-11-26",
+    "tanggal": "2026-11-30",
     "available": true,
     "max_quota": 25,
     "booked": 8,
@@ -235,7 +459,7 @@ Sistem menggunakan 3 aktor peran utama:
       "poli": "Poli Umum"
     },
     "jadwal": {
-      "jadwal_id": 4,
+      "jadwal_id": 1,
       "jam_mulai": "08:00:00",
       "jam_selesai": "12:00:00",
       "status": "aktif"
@@ -244,18 +468,18 @@ Sistem menggunakan 3 aktor peran utama:
 }
 ```
 
-#### 3.2.2 Pemesanan Antrean Online Baru
-- **Endpoint**: `POST /api/v1/booking`
+#### 3.2.3 Buat Pemesanan Antrean Online
+- **Endpoint**: `POST /api/v1/booking` *(alias: `/api/booking`)*
 - **Akses**: `Bearer Token` (`role:pasien`)
 - **Payload Request**:
 ```json
 {
   "dokter_user_id": "USR-DOC-001",
-  "tanggal": "2026-11-26",
-  "keluhan": "Batuk dan demam tinggi sejak 2 hari yang lalu"
+  "tanggal": "2026-11-30",
+  "keluhan": "Demam dan batuk berdahak 3 hari"
 }
 ```
-- **Response Berhasil (201 Created)**:
+- **Response Berhasil (`201 Created`)**:
 ```json
 {
   "status": "success",
@@ -264,49 +488,123 @@ Sistem menggunakan 3 aktor peran utama:
     "antrean_id": 42,
     "antrean_nomor": "UM-009",
     "antrean_angka": 9,
-    "antrean_tanggal": "2026-11-26",
+    "antrean_tanggal": "2026-11-30",
     "antrean_status": "menunggu_checkin",
     "antrean_qr_code": "KLN-QR-A9F7B12C84E6D012",
-    "poli": {
-      "poli_id": 1,
-      "poli_nama": "Poli Umum"
-    },
+    "poli": { "poli_id": 1, "poli_nama": "Poli Umum" },
     "dokter": {
       "dokter_user_id": "USR-DOC-001",
       "nama": "dr. Andi Pratama, Sp.PD",
       "spesialisasi": "Penyakit Dalam"
     },
-    "jadwal": {
-      "jam_mulai": "08:00:00",
-      "jam_selesai": "12:00:00"
-    },
-    "catatan": "Batuk dan demam tinggi sejak 2 hari yang lalu"
+    "jadwal": { "jam_mulai": "08:00:00", "jam_selesai": "12:00:00" },
+    "catatan": "Demam dan batuk berdahak 3 hari"
   }
 }
 ```
 
-#### 3.2.3 Detail E-Tiket QR Code
-- **Endpoint**: `GET /api/v1/booking/{id}/tiket`
-- **Akses**: `Bearer Token`
+#### 3.2.4 Detail E-Tiket & QR Code
+- **Endpoint**: `GET /api/v1/booking/{id}/tiket` *(alias: `/api/booking/{id}/tiket`)*
+- **Akses**: `Bearer Token` (Pasien pemilik / Staf / Dokter)
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "status": "success",
+  "data": {
+    "antrean_id": 42,
+    "antrean_nomor": "UM-009",
+    "antrean_angka": 9,
+    "antrean_tanggal": "2026-11-30",
+    "antrean_status": "menunggu_checkin",
+    "antrean_qr_code": "KLN-QR-A9F7B12C84E6D012",
+    "antrean_jenis": "online",
+    "waktu_checkin": null,
+    "waktu_panggil": null,
+    "waktu_selesai": null,
+    "poli": { "poli_id": 1, "poli_nama": "Poli Umum" },
+    "dokter": {
+      "dokter_user_id": "USR-DOC-001",
+      "nama": "dr. Andi Pratama, Sp.PD",
+      "spesialisasi": "Penyakit Dalam"
+    },
+    "pasien": {
+      "user_id": "USR-PAS-0001",
+      "nama": "Yusuf Hidayat",
+      "nik": "3372020912254658",
+      "norm": "RM-2026-0001"
+    },
+    "jadwal": { "jam_mulai": "08:00:00", "jam_selesai": "12:00:00" },
+    "catatan": "Demam dan batuk berdahak 3 hari"
+  }
+}
+```
 
-#### 3.2.4 Batalkan Pemesanan Antrean
-- **Endpoint**: `POST /api/v1/booking/{id}/batal`
+#### 3.2.5 Ubah Jadwal Booking (`PUT /api/booking/{id}/ubah-jadwal`)
+- **Endpoint**: `PUT /api/v1/booking/{id}/ubah-jadwal` *(alias: `/api/booking/{id}/ubah-jadwal`)*
 - **Akses**: `Bearer Token` (`role:pasien`)
-- **Catatan**: Hanya antrean dengan status `menunggu_checkin` yang dapat dibatalkan.
+- **Deskripsi**: Mengubah tanggal periksa dan/atau dokter tanpa mengganti `antrean_id` maupun kode QR e-tiket (`antrean_qr_code`). Hanya berlaku selama status tiket masih `menunggu_checkin`. Jika tanggal atau poli berubah, nomor antrean baru diterbitkan secara berurutan pada tanggal tujuan dan salinan e-tiket terbaru dikirimkan ke email pasien.
+- **Payload Request**:
+```json
+{
+  "tanggal": "2026-12-01",
+  "dokter_user_id": "USR-DOC-001",
+  "keluhan": "Kontrol kesehatan rutin"
+}
+```
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "status": "success",
+  "message": "Jadwal kunjungan berhasil diubah tanpa mengubah kode QR e-tiket Anda.",
+  "data": {
+    "antrean_id": 42,
+    "antrean_nomor": "UM-004",
+    "antrean_angka": 4,
+    "antrean_tanggal": "2026-12-01",
+    "antrean_status": "menunggu_checkin",
+    "antrean_qr_code": "KLN-QR-A9F7B12C84E6D012",
+    "poli": { "poli_id": 1, "poli_nama": "Poli Umum" },
+    "dokter": {
+      "dokter_user_id": "USR-DOC-001",
+      "nama": "dr. Andi Pratama, Sp.PD",
+      "spesialisasi": "Penyakit Dalam"
+    },
+    "jadwal": { "jam_mulai": "08:00:00", "jam_selesai": "12:00:00" },
+    "catatan": "Kontrol kesehatan rutin"
+  }
+}
+```
+
+#### 3.2.6 Batalkan Pemesanan Antrean
+- **Endpoint**: `POST /api/v1/booking/{id}/batal` *(alias: `/api/booking/{id}/batal`)*
+- **Akses**: `Bearer Token` (`role:pasien`)
+- **Aturan**: Hanya tiket dengan status `menunggu_checkin` yang dapat dibatalkan.
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "status": "success",
+  "message": "Pemesanan antrean UM-009 berhasil dibatalkan.",
+  "data": {
+    "antrean_id": 42,
+    "antrean_status": "batal"
+  }
+}
+```
 
 ---
 
-### 3.3 Live Queue Tracker & Monitor TV Ruang Tunggu (US-02)
+### 3.3 Live Queue Tracker & Monitor Display TV (US-02)
 
-#### 3.3.1 Jadwal Saya (Antrean Pasien)
-- **Endpoint**: `GET /api/v1/antrean/saya?tipe=aktif`
+#### 3.3.1 Jadwal Saya (Antrean Milik Pasien)
+- **Endpoint**: `GET /api/v1/antrean/saya` *(alias: `/api/antrean/saya`)*
 - **Akses**: `Bearer Token` (`role:pasien`)
-- **Query Params**: `tipe` (`aktif`, `riwayat`, `semua`)
+- **Query Params**: `?tipe=aktif` (`aktif`, `riwayat`, atau `semua`)
+- **Response Berhasil (`200 OK`)**: Mengembalikan array daftar tiket antrean milik pasien beserta status, dokter, poli, dan jadwal.
 
-#### 3.3.2 Live Queue Tracker Real-Time
-- **Endpoint**: `GET /api/v1/antrean/live/{antrean_id}`
-- **Akses**: Publik / Pasien
-- **Response Berhasil (200 OK)**:
+#### 3.3.2 Live Tracking Real-Time Antrean
+- **Endpoint**: `GET /api/v1/antrean/live/{id}` *(alias: `/api/antrean/live/{id}`)*
+- **Akses**: Publik
+- **Response Berhasil (`200 OK`)**:
 ```json
 {
   "status": "success",
@@ -315,18 +613,12 @@ Sistem menggunakan 3 aktor peran utama:
       "antrean_id": 42,
       "antrean_nomor": "UM-009",
       "antrean_angka": 9,
-      "antrean_tanggal": "2026-11-26",
+      "antrean_tanggal": "2026-11-29",
       "antrean_status": "menunggu",
       "antrean_jenis": "online",
       "antrean_qr_code": "KLN-QR-A9F7B12C84E6D012",
-      "poli": {
-        "poli_id": 1,
-        "poli_nama": "Poli Umum"
-      },
-      "dokter": {
-        "dokter_user_id": "USR-DOC-001",
-        "nama": "dr. Andi Pratama, Sp.PD"
-      }
+      "poli": { "poli_id": 1, "poli_nama": "Poli Umum" },
+      "dokter": { "dokter_user_id": "USR-DOC-001", "nama": "dr. Andi Pratama, Sp.PD" }
     },
     "live_status": {
       "sedang_dilayani": {
@@ -346,26 +638,31 @@ Sistem menggunakan 3 aktor peran utama:
 }
 ```
 
-#### 3.3.3 TV Display Monitor & Text-to-Speech (TTS) Ruang Tunggu
-- **Endpoint**: `GET /api/v1/display/tv`
+#### 3.3.3 Antrean Poli Hari Ini
+- **Endpoint**: `GET /api/v1/antrean/poli/{poli_id}/hari-ini` *(alias: `/api/antrean/poli/{poli_id}/hari-ini`)*
+- **Query Params**: `?tanggal=YYYY-MM-DD` *(opsional, default: hari ini)*
+
+#### 3.3.4 Display Monitor TV & Audio TTS
+- **Endpoint**: `GET /api/v1/display/tv` *(alias: `/api/display/tv`)*
 - **Akses**: Publik
-- **Response Berhasil (200 OK)**:
+- **Response Berhasil (`200 OK`)**:
 ```json
 {
   "status": "success",
   "data": {
-    "tanggal": "2026-11-24",
-    "timestamp": "2026-11-24T10:45:00+07:00",
+    "tanggal": "2026-11-29",
+    "timestamp": "2026-11-29T10:45:00+07:00",
     "display_poli": [
       {
         "poli_id": 1,
         "poli_nama": "Poli Umum",
+        "nama_loket": "Loket 1",
         "nomor_dipanggil": "UM-006",
         "antrean_id": 39,
         "status": "dipanggil",
         "panggilan_ke": 1,
         "waktu_panggil": "09:40:15",
-        "teks_tts": "Nomor antrean UM-006, silakan menuju ke Poli Umum.",
+        "teks_tts": "Nomor antrean UM-006, silakan menuju Loket 1, Poli Umum.",
         "sisa_antrean": 5,
         "total_antrean": 12
       }
@@ -374,53 +671,72 @@ Sistem menggunakan 3 aktor peran utama:
       "antrean_id": 39,
       "antrean_nomor": "UM-006",
       "poli_nama": "Poli Umum",
-      "teks_panggilan": "Nomor antrean UM-006, silakan menuju Poli Umum.",
-      "waktu_panggil": "2026-11-24 09:40:15"
-    }
+      "nama_loket": "Loket 1",
+      "teks_panggilan": "Nomor antrean UM-006, silakan menuju Loket 1, Poli Umum.",
+      "waktu_panggil": "2026-11-29 09:40:15"
+    },
+    "daftar_antrean_berikutnya": [
+      {
+        "antrean_id": 40,
+        "antrean_nomor": "UM-007",
+        "antrean_angka": 7,
+        "poli_id": 1,
+        "poli_nama": "Poli Umum",
+        "nama_loket": "Loket 1",
+        "dokter_nama": "dr. Andi Pratama, Sp.PD",
+        "status": "menunggu"
+      }
+    ]
   }
 }
 ```
 
 ---
 
-### 3.4 Admin Loket: QR Check-in & Walk-in Registration (US-08)
+### 3.4 Admin Loket: Cari Pasien, QR Check-in & Walk-in Registration (US-08)
 
-#### 3.4.1 QR Check-in di Loket Fisik
-- **Endpoint**: `POST /api/v1/loket/checkin-qr`
+#### 3.4.1 Cari Data Pasien Lama (`GET|POST /api/loket/pasien/cari`)
+- **Endpoint**: `GET|POST /api/v1/loket/pasien/cari` *(alias: `/api/loket/pasien/cari`, `/api/loket/pasien/cari-nik`)*
 - **Akses**: `Bearer Token` (`role:staf`)
-- **Payload Request**:
-```json
-{
-  "qr_code": "KLN-QR-A9F7B12C84E6D012"
-}
-```
-- **Response Berhasil (200 OK)**:
+- **Deskripsi**: Mengambil `pasien_user_id` dan profil pasien lama agar pendaftaran walk-in tidak terkena error duplikasi NIK.
+- **Parameter**:
+  - `?nik=3372020912254658`: Pencarian persis menggunakan NIK (mengembalikan single object pada `data` atau HTTP `404` jika tidak ada).
+  - `?q=Yusuf`: Pencarian bebas menggunakan NIK, nama, atau No. RM (mengembalikan array `data`).
+- **Response Berhasil (`200 OK` - Pencarian `?nik=...`)**:
 ```json
 {
   "status": "success",
-  "message": "Check-in berhasil untuk antrean UM-009. Pasien telah masuk dalam daftar tunggu pemeriksaan.",
+  "message": "Data pasien ditemukan.",
   "data": {
-    "antrean_id": 42,
-    "antrean_nomor": "UM-009",
-    "antrean_status": "menunggu",
-    "waktu_checkin": "08:15:20",
-    "pasien": {
-      "nama": "Budi Santoso",
-      "norm": "RM-2026-0002",
-      "nik": "3372020912950001"
-    },
-    "poli": {
-      "poli_id": 1,
-      "poli_nama": "Poli Umum"
-    }
+    "pasien_user_id": "USR-PAS-0001",
+    "user_id": "USR-PAS-0001",
+    "nama": "Yusuf Hidayat",
+    "nik": "3372020912254658",
+    "nowa": "081234567890",
+    "email": "lintarkertapati@student.uns.ac.id",
+    "norm": "RM-2026-0001",
+    "jeniskelamin": "Laki-laki",
+    "tgllahir": "2025-12-09",
+    "alamat": "Jl. Ir. Sutami No. 36A",
+    "nobpjs": "0001136505587",
+    "goldarah": "O",
+    "alergiobat": null,
+    "matches": [ ... ]
   }
 }
 ```
 
-#### 3.4.2 Pendaftaran Walk-in Pasien Langsung
-- **Endpoint**: `POST /api/v1/loket/pendaftaran-walkin`
+#### 3.4.2 Scan QR Check-in Pasien di Loket
+- **Endpoint**: `POST /api/v1/loket/checkin-qr` *(alias: `/api/loket/checkin-qr`)*
 - **Akses**: `Bearer Token` (`role:staf`)
-- **Payload Request (Pasien Baru)**:
+- **Payload Request**: `{ "qr_code": "KLN-QR-A9F7B12C84E6D012" }`
+- **Response Berhasil (`200 OK`)**: Mengubah status dari `menunggu_checkin` menjadi `menunggu`.
+
+#### 3.4.3 Pendaftaran Pasien Walk-in & Tiket Termal
+- **Endpoint**: `POST /api/v1/loket/pendaftaran-walkin` *(alias: `/api/loket/pendaftaran-walkin`)*
+- **Akses**: `Bearer Token` (`role:staf`)
+- **Payload Pasien Lama**: `{ "pasien_user_id": "USR-PAS-0001", "dokter_user_id": "USR-DOC-001", "keluhan": "Kontrol" }`
+- **Payload Pasien Baru**:
 ```json
 {
   "nik": "3372021504900003",
@@ -429,52 +745,101 @@ Sistem menggunakan 3 aktor peran utama:
   "email": "siti.rahma@gmail.com",
   "jeniskelamin": "Perempuan",
   "tgllahir": "1990-04-15",
-  "alamat": "Jl. Adi Sucipto No. 12, Solo",
+  "alamat": "Jl. Adi Sucipto No. 12, Surakarta",
   "dokter_user_id": "USR-DOC-001",
   "keluhan": "Sakit kepala berdenyut"
 }
 ```
-- **Response Berhasil (201 Created)**:
-Mengembalikan detail tiket untuk langsung dicetak pada printer termal di loket fisik.
+- **Response Berhasil (`201 Created`)**: Langsung menghasilkan nomor antrean berstatus `menunggu` dan data cetak printer termal.
+
+#### 3.4.4 Monitoring Antrean Loket Hari Ini
+- **Endpoint**: `GET /api/v1/loket/antrean-hari-ini` *(alias: `/api/loket/antrean-hari-ini`)*
+- **Query Params**: `?poli_id=1&status=menunggu` *(opsional)*
 
 ---
 
-### 3.5 Admin Loket: Pemanggilan Antrean Multi-Channel & TTS (US-04)
+### 3.5 Admin Loket & Dokter: Pemanggilan Antrean Multi-Channel & Kontrol Status (US-04)
 
-#### 3.5.1 Panggil Antrean Pasien
-- **Endpoint**: `POST /api/v1/loket/antrean/{id}/panggil`
+#### 3.5.1 Panggil Antrean (`panggil`) & Panggil Ulang (`panggil-ulang`)
+- **Endpoint**:
+  - `POST /api/v1/loket/antrean/{id}/panggil`
+  - `POST /api/v1/loket/antrean/{id}/panggil-ulang`
 - **Akses**: `Bearer Token` (`role:staf`)
-- **Efek Samping**:
-  1. Status antrean berubah menjadi `dipanggil`.
-  2. Suara TTS diperbarui pada Monitor TV Ruang Tunggu.
-  3. Mengirimkan **SMTP Email Notifikasi** ke email pasien secara otomatis (menggantikan notifikasi WhatsApp).
+- **Efek Sistem**: Memperbarui status menjadi `dipanggil`, menambah `antrean_panggilan_ke`, menghasilkan `teks_tts` untuk Display TV, dan mengirim **SMTP Email Notifikasi** (`QueueCalledMail`) ke email pasien.
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "status": "success",
+  "message": "Antrean UM-009 berhasil dipanggil (panggilan ke-1).",
+  "data": {
+    "antrean_id": 42,
+    "antrean_nomor": "UM-009",
+    "antrean_status": "dipanggil",
+    "antrean_panggilan_ke": 1,
+    "waktu_panggil": "08:45:10",
+    "teks_tts": "Nomor antrean UM-009, silakan menuju Poli Umum.",
+    "email_terkirim": true
+  }
+}
+```
 
-#### 3.5.2 Panggil Ulang (Recall)
-- **Endpoint**: `POST /api/v1/loket/antrean/{id}/panggil-ulang`
-- **Akses**: `Bearer Token` (`role:staf`)
-
-#### 3.5.3 Lewati Antrean (Skip)
+#### 3.5.2 Lewati Antrean (`lewati`)
 - **Endpoint**: `POST /api/v1/loket/antrean/{id}/lewati`
 - **Akses**: `Bearer Token` (`role:staf`)
+- **Response Berhasil (`200 OK`)**: Mengubah status menjadi `dilewati`.
 
-#### 3.5.4 Layani Antrean (Dokter Mulai Memeriksa)
-- **Endpoint**: `POST /api/v1/loket/antrean/{id}/layani`
+#### 3.5.3 Mulai Periksa / Layani Antrean (`layani`)
+- **Endpoint**:
+  - `POST /api/v1/loket/antrean/{id}/layani` *(Akses: `role:staf` maupun `role:dokter`)*
+  - `POST /api/v1/dokter/antrean/{id}/layani` *(Rute khusus `role:dokter`)*
+- **Aturan**: Jika dipanggil oleh `dokter`, sistem memastikan antrean tersebut memang ditugaskan kepada dokter yang sedang login (`403 Forbidden` jika milik dokter lain). Mengubah status menjadi `sedang_diperiksa`.
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "status": "success",
+  "message": "Antrean UM-009 sedang dalam pemeriksaan dokter.",
+  "data": {
+    "antrean_id": 42,
+    "antrean_nomor": "UM-009",
+    "antrean_status": "sedang_diperiksa"
+  }
+}
+```
+
+#### 3.5.4 Tandai Antrean Selesai dari Loket Admin (`selesai`)
+- **Endpoint**: `POST /api/v1/loket/antrean/{id}/selesai`
 - **Akses**: `Bearer Token` (`role:staf`)
+- **Deskripsi**: Admin loket dapat menandai antrean selesai secara langsung tanpa menunggu form EMR dokter apabila diperlukan.
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "status": "success",
+  "message": "Antrean UM-009 telah ditandai selesai.",
+  "data": {
+    "antrean_id": 42,
+    "antrean_nomor": "UM-009",
+    "antrean_status": "selesai",
+    "waktu_selesai": "09:20:15"
+  }
+}
+```
 
 ---
 
-### 3.6 Dokter Poli & Rekam Medis Terenkripsi AES-256 (US-05)
+### 3.6 Dokter Poliklinik: Antrean & Rekam Medis AES-256 (US-05)
 
-#### 3.6.1 Antrean Dokter Hari Ini
-- **Endpoint**: `GET /api/v1/dokter/antrean-hari-ini`
+#### 3.6.1 Daftar Pasien Dokter Hari Ini
+- **Endpoint**: `GET /api/v1/dokter/antrean-hari-ini` *(alias: `/api/dokter/antrean-hari-ini`)*
 - **Akses**: `Bearer Token` (`role:dokter`)
+- **Query Params**: `?status=menunggu` *(opsional)*
 
-#### 3.6.2 Riwayat Rekam Medis Pasien
+#### 3.6.2 Riwayat Pasien (AES-256 Decrypted)
 - **Endpoint**: `GET /api/v1/dokter/pasien/{pasien_user_id}/rekam-medis`
 - **Akses**: `Bearer Token` (`role:dokter`)
+- **Response Berhasil (`200 OK`)**: Mengembalikan biodata alergi/gol. darah pasien serta daftar `riwayat` terdekripsi termasuk `keluhan`, `diagnosa`, `tanda_vital`, `tindakan`, `resep_obat`, dan `catatan_dokter`.
 
-#### 3.6.3 Simpan Pemeriksaan & Enkripsi Rekam Medis AES-256
-- **Endpoint**: `POST /api/v1/dokter/rekam-medis`
+#### 3.6.3 Simpan Pemeriksaan & Enkripsi AES-256
+- **Endpoint**: `POST /api/v1/dokter/rekam-medis` *(alias: `/api/dokter/rekam-medis`)*
 - **Akses**: `Bearer Token` (`role:dokter`)
 - **Payload Request**:
 ```json
@@ -483,11 +848,12 @@ Mengembalikan detail tiket untuk langsung dicetak pada printer termal di loket f
   "keluhan": "Demam tinggi 38.5 C disertai batuk berdahak kuning kehijauan",
   "diagnosa": "J06.9 - Acute upper respiratory infection, unspecified",
   "tanda_vital": "TD: 120/80 mmHg, Nadi: 84 bpm, Suhu: 38.5 C, RR: 20 x/m",
-  "tindakan": "Pemeriksaan fisis toraks, pemberian kompres hangat",
-  "resep_obat": "Amoxicillin 500mg 3x1 (5 hari), Paracetamol 500mg 3x1 (prn demam)"
+  "tindakan": "Pemeriksaan fisis toraks, edukasi istirahat cukup",
+  "resep_obat": "Amoxicillin 500mg 3x1 (5 hari), Paracetamol 500mg 3x1",
+  "catatan_dokter": "Istirahat cukup 3 hari, kembali kontrol bila demam tidak turun."
 }
 ```
-- **Response Berhasil (201 Created)**:
+- **Response Berhasil (`201 Created`)**:
 ```json
 {
   "status": "success",
@@ -496,80 +862,196 @@ Mengembalikan detail tiket untuk langsung dicetak pada printer termal di loket f
     "rekam_medis_id": 15,
     "antrean_nomor": "UM-009",
     "antrean_status": "selesai",
-    "tanggal": "2026-11-26",
+    "tanggal": "2026-11-29",
+    "pasien_nama": "Budi Santoso",
+    "dokter_nama": "dr. Andi Pratama, Sp.PD",
+    "poli_nama": "Poli Umum",
+    "keluhan": "Demam tinggi 38.5 C disertai batuk berdahak kuning kehijauan",
     "diagnosa": "J06.9 - Acute upper respiratory infection, unspecified",
-    "waktu_selesai": "09:35:40"
+    "tanda_vital": "TD: 120/80 mmHg, Nadi: 84 bpm, Suhu: 38.5 C, RR: 20 x/m",
+    "tindakan": "Pemeriksaan fisis toraks, edukasi istirahat cukup",
+    "resep_obat": "Amoxicillin 500mg 3x1 (5 hari), Paracetamol 500mg 3x1",
+    "catatan_dokter": "Istirahat cukup 3 hari, kembali kontrol bila demam tidak turun.",
+    "waktu_selesai": "09:15:00"
   }
 }
 ```
 
 ---
 
-### 3.7 Pasien: Riwayat Rekam Medis Mandiri (US-07)
+### 3.7 Pasien: Portal Mandiri Riwayat Rekam Medis Pribadi (US-07)
 
-#### 3.7.1 Riwayat Medis Pribadi
-- **Endpoint**: `GET /api/v1/pasien/riwayat-medis`
+#### 3.7.1 Daftar Riwayat Rekam Medis Pribadi
+- **Endpoint**: `GET /api/v1/pasien/riwayat-medis` *(alias: `/api/pasien/riwayat-medis`)*
 - **Akses**: `Bearer Token` (`role:pasien`)
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "status": "success",
+  "data": {
+    "total": 1,
+    "riwayat": [
+      {
+        "rekam_medis_id": 15,
+        "tanggal": "2026-11-29",
+        "pasien": { "user_id": "USR-PAS-0001", "norm": "RM-2026-0001", "nama": "Yusuf Hidayat" },
+        "poli": { "poli_id": 1, "poli_nama": "Poli Umum" },
+        "dokter": { "dokter_user_id": "USR-DOC-001", "nama": "dr. Andi Pratama, Sp.PD", "spesialisasi": "Penyakit Dalam" },
+        "keluhan": "Demam tinggi 38.5 C disertai batuk berdahak",
+        "diagnosa": "J06.9 - Acute upper respiratory infection, unspecified",
+        "tanda_vital": "TD: 120/80 mmHg, Nadi: 84 bpm, Suhu: 38.5 C",
+        "tindakan": "Pemeriksaan fisis toraks, edukasi istirahat cukup",
+        "resep_obat": "Amoxicillin 500mg 3x1, Paracetamol 500mg 3x1",
+        "catatan_dokter": "Istirahat cukup 3 hari, kembali kontrol bila demam tidak turun.",
+        "waktu_pemeriksaan": "2026-11-29 09:15:00"
+      }
+    ]
+  }
+}
+```
 
 #### 3.7.2 Detail Berkas Rekam Medis Pribadi
 - **Endpoint**: `GET /api/v1/pasien/riwayat-medis/{id}`
 - **Akses**: `Bearer Token` (`role:pasien`)
+- **Otorisasi**: Mengembalikan `403 Forbidden` jika pasien mengakses rekam medis pasien lain.
 
 ---
 
-### 3.8 Admin: Pengelolaan Jadwal Praktik & Kuota Dokter (US-06)
+### 3.8 Admin: Pengelolaan Akun Dokter, Jadwal Praktik & Kuota (US-06)
 
-#### 3.8.1 Lihat Jadwal & Kuota Praktik
-- **Endpoint**: `GET /api/v1/admin/jadwal`
+#### 3.8.1 Daftar & Tambah Akun Dokter Baru (`GET|POST /api/admin/dokter`)
+- **Lihat Dokter**: `GET /api/v1/admin/dokter` *(alias: `/api/admin/dokter`)*
+- **Tambah Dokter Baru**: `POST /api/v1/admin/dokter` *(alias: `/api/admin/dokter`)*
 - **Akses**: `Bearer Token` (`role:staf`)
-- **Filter**: `?poli_id=1&hari=1&status=aktif`
+- **Payload Request (`POST /api/admin/dokter`)**:
+  | Field | Tipe | Aturan Validasi | Keterangan |
+  | :--- | :--- | :--- | :--- |
+  | `nama` | `string` | `required\|max:150` | Nama lengkap & gelar dokter |
+  | `poli_id` | `integer` | `required\|exists:poli,poli_id` | ID poliklinik *(juga menerima alias `dokter_poli_id` / `poli`)* |
+  | `sip` | `string` | `required\|max:50\|unique` | Nomor Surat Izin Praktik dokter |
+  | `nip` | `string` | `nullable\|max:30\|unique` | Nomor Induk Pegawai dokter |
+  | `nik` | `string` | `nullable\|digits:16\|unique` | Opsional; jika kosong sistem generate pengenal unik 16 digit |
+  | `nowa` | `string` | `nullable\|min:9\|max:15` | Nomor WhatsApp dokter (default `080000000000`) |
+  | `email` | `string` | `nullable\|email\|unique` | Email dokter untuk fitur login OTP |
+  | `spesialisasi` | `string` | `nullable\|max:100` | Spesialisasi (default nama poliklinik) |
+  | `kuota_harian` | `integer` | `nullable\|min:1\|max:200` | Kuota default harian (default `25`) |
+  | `password` | `string` | `nullable\|min:8` | Password awal (default `Dokter123!`) |
 
-#### 3.8.2 Tambah Jadwal Praktik Dokter
-- **Endpoint**: `POST /api/v1/admin/jadwal`
-- **Akses**: `Bearer Token` (`role:staf`)
-- **Payload Request**:
 ```json
 {
-  "dokter_user_id": "USR-DOC-001",
-  "hari": 6,
-  "jam_mulai": "08:00",
-  "jam_selesai": "12:00",
-  "kuota": 25,
-  "status": "aktif"
+  "nip": "198805122026011002",
+  "nama": "dr. Clara Wijaya, Sp.A",
+  "poli_id": 3,
+  "sip": "503/SIP.09/DKS/2026",
+  "spesialisasi": "Kesehatan Anak",
+  "kuota_harian": 30,
+  "email": "dr.clara@kliniku.id"
+}
+```
+- **Response Berhasil (`201 Created`)**:
+```json
+{
+  "status": "success",
+  "message": "Akun dokter dr. Clara Wijaya, Sp.A berhasil ditambahkan.",
+  "data": {
+    "dokter_user_id": "USR-DOC-006",
+    "nip": "198805122026011002",
+    "nik": "1988051220260110",
+    "nama": "dr. Clara Wijaya, Sp.A",
+    "nowa": "080000000000",
+    "email": "dr.clara@kliniku.id",
+    "sip": "503/SIP.09/DKS/2026",
+    "spesialisasi": "Kesehatan Anak",
+    "kuota_harian": 30,
+    "poli": { "poli_id": 3, "poli_nama": "Poli KIA" }
+  }
 }
 ```
 
-#### 3.8.3 Perbarui Jadwal / Cuti Dokter
-- **Endpoint**: `PUT /api/v1/admin/jadwal/{id}`
+#### 3.8.2 Lihat Jadwal, Kuota & Kuota Terpakai Dokter
+- **Endpoint**: `GET /api/v1/admin/jadwal` *(alias: `/api/admin/jadwal`)*
 - **Akses**: `Bearer Token` (`role:staf`)
-- **Payload Request**:
+- **Query Params**: `?poli_id=1&hari=1&status=aktif&tanggal=2026-11-30` *(opsional)*
+- **Response Berhasil (`200 OK`)**:
 ```json
 {
-  "kuota": 30,
-  "status": "cuti"
+  "status": "success",
+  "data": {
+    "total": 5,
+    "jadwal": [
+      {
+        "jadwal_id": 1,
+        "dokter": {
+          "dokter_user_id": "USR-DOC-001",
+          "nip": "198205122010011001",
+          "sip": "503/SIP.01/DKS/2023",
+          "nama": "dr. Andi Pratama, Sp.PD",
+          "spesialisasi": "Penyakit Dalam",
+          "poli": "Poli Umum"
+        },
+        "hari_angka": 1,
+        "hari_nama": "Senin",
+        "jam_mulai": "08:00:00",
+        "jam_selesai": "12:00:00",
+        "kuota": 25,
+        "kuota_terpakai": 6,
+        "sisa_kuota": 19,
+        "tanggal_referensi": "2026-11-30",
+        "status": "aktif",
+        "keterangan_cuti": null
+      }
+    ]
+  }
 }
 ```
 
-#### 3.8.4 Hapus Jadwal Praktik
+#### 3.8.3 Tambah & Update Jadwal, Kuota & Keterangan Cuti
+- **Tambah Jadwal**: `POST /api/v1/admin/jadwal`
+- **Update Jadwal**: `PUT /api/v1/admin/jadwal/{id}`
+- **Payload Request (`PUT /api/admin/jadwal/{id}`)**:
+```json
+{
+  "kuota": 35,
+  "status": "cuti",
+  "keterangan_cuti": "Konferensi Nasional IDI 2026"
+}
+```
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "status": "success",
+  "message": "Jadwal praktik dan kuota dokter berhasil diperbarui.",
+  "data": {
+    "jadwal_id": 1,
+    "dokter_nama": "dr. Andi Pratama, Sp.PD",
+    "hari": "Senin",
+    "jam_mulai": "08:00:00",
+    "jam_selesai": "12:00:00",
+    "kuota": 35,
+    "status": "cuti",
+    "keterangan_cuti": "Konferensi Nasional IDI 2026"
+  }
+}
+```
+
+#### 3.8.4 Hapus Jadwal Praktik Dokter
 - **Endpoint**: `DELETE /api/v1/admin/jadwal/{id}`
-- **Akses**: `Bearer Token` (`role:staf`)
+- **Aturan**: Jika masih terdapat antrean aktif pada jadwal tersebut (`>= hari ini`), penghapusan ditolak (`422`) dan admin disarankan mengubah status menjadi `cuti` atau `tutup`.
 
 ---
 
 ### 3.9 Admin: Rekapitulasi Laporan Kunjungan & Export CSV (US-09)
 
-#### 3.9.1 Rekapitulasi Laporan Kunjungan
-- **Endpoint**: `GET /api/v1/admin/laporan-kunjungan?tanggal_mulai=2026-11-01&tanggal_selesai=2026-11-24`
+#### 3.9.1 Agregasi Metrik & Rekap Kunjungan
+- **Endpoint**: `GET /api/v1/admin/laporan-kunjungan` *(alias: `/api/admin/laporan-kunjungan`)*
 - **Akses**: `Bearer Token` (`role:staf`)
-- **Response Berhasil (200 OK)**:
+- **Query Params**: `?tanggal_mulai=2026-11-01&tanggal_selesai=2026-11-29&poli_id=1&jenis=online&status=selesai`
+- **Response Berhasil (`200 OK`)**:
 ```json
 {
   "status": "success",
   "data": {
-    "periode": {
-      "tanggal_mulai": "2026-11-01",
-      "tanggal_selesai": "2026-11-24"
-    },
+    "periode": { "tanggal_mulai": "2026-11-01", "tanggal_selesai": "2026-11-29" },
     "ringkasan": {
       "total_kunjungan": 142,
       "kunjungan_selesai": 128,
@@ -580,65 +1062,81 @@ Mengembalikan detail tiket untuk langsung dicetak pada printer termal di loket f
     "statistik": {
       "per_status": { "selesai": 128, "dilewati": 8, "batal": 6 },
       "per_jenis": { "online": 95, "walkin": 47 },
-      "per_poli": { "Poli Umum": 78, "Poli Gigi & Mulut": 34, "Poli KIA": 30 }
+      "per_poli": { "Poli Umum": 78, "Poli Gigi & Mulut": 34 },
+      "per_tanggal": { "2026-11-29": 15 }
     },
-    "daftar_kunjungan": [...]
+    "daftar_kunjungan": [
+      {
+        "antrean_id": 42,
+        "tanggal": "2026-11-29",
+        "nomor_antrean": "UM-009",
+        "angka_antrean": 9,
+        "jenis": "online",
+        "status": "selesai",
+        "norm": "RM-2026-0001",
+        "user_nik": "3372020912254658",
+        "nik": "3372020912254658",
+        "nama_pasien": "Yusuf Hidayat",
+        "usia": 25,
+        "jenis_kelamin": "Laki-laki",
+        "poli": "Poli Umum",
+        "dokter": "dr. Andi Pratama, Sp.PD",
+        "waktu_checkin": "08:15:20",
+        "waktu_panggil": "08:45:10",
+        "waktu_selesai": "09:15:00"
+      }
+    ]
   }
 }
 ```
 
-#### 3.9.2 Export Rekapitulasi Format CSV
-- **Endpoint**: `GET /api/v1/admin/laporan-kunjungan/export?tanggal_mulai=2026-11-01&tanggal_selesai=2026-11-24`
+#### 3.9.2 Export Rekapitulasi Laporan Format CSV
+- **Endpoint**: `GET /api/v1/admin/laporan-kunjungan/export` *(alias: `/api/admin/laporan-kunjungan/export`)*
 - **Akses**: `Bearer Token` (`role:staf`)
-- **Format Download**: File CSV kompatibel Microsoft Excel dengan UTF-8 BOM encoding.
+- **Headers**: `Content-Type: text/csv; charset=UTF-8`, `Content-Disposition: attachment; filename="rekap-kunjungan-kliniku-{start}-sd-{end}.csv"` (dilengkapi UTF-8 BOM untuk kompatibilitas Microsoft Excel).
 
 ---
 
 ## 4. Arsitektur Keamanan & Enkripsi Data
 
-1. **Password Hashing (bcrypt)**:
-   - Password pengguna di-hash menggunakan algoritma **bcrypt** dengan work factor standar industri (12 rounds).
-   - Atribut `user_password` dilindungi atribut `$hidden` pada model Eloquent sehingga tidak pernah bocor dalam serialisasi JSON.
-
-2. **Google reCAPTCHA v2**:
-   - Mencegah serangan *credential stuffing* dan *bot abuse* pada rute login.
-
-3. **Email OTP 6-Digit (Two-Factor Authentication)**:
-   - Kode OTP bersifat *single-use* (hanya bisa dipakai satu kali).
-   - Masa berlaku 5 menit dengan *sliding expiration*.
-   - Proteksi *brute-force*: maksimal 5 kali percobaan salah, setelah itu sesi dikunci permanen.
-   - Pengiriman menggunakan protokol **SMTP Gmail TLS** (`smtp.gmail.com:587`).
-
-4. **Enkripsi Simetris AES-256 (Mandat UU PDP No. 27/2022)**:
-   - Rekam medis pasien (`keluhan`, `diagnosa`, `tanda_vital`, `tindakan`, `resep_obat`) disimpan dalam bentuk ciphertext di database menggunakan cipher **AES-256-CBC**.
-   - Dekripsi hanya dilakukan secara transparan pada layer model Eloquent saat diakses oleh pengguna yang berhak.
-
-5. **SQL Injection Prevention**:
-   - Seluruh query menggunakan parameterized prepared statements via PDO / Laravel Eloquent ORM.
-
-6. **Rate Limiting (Throttle Middleware)**:
-   - `/api/v1/login`: 5 request / menit.
-   - `/api/v1/verify-otp`: 10 request / menit.
-   - `/api/v1/resend-otp`: 3 request / menit.
-   - Endpoint umum: 60 request / menit.
+1. **Password Hashing (`bcrypt`)**: Password di-hash menggunakan bcrypt (12 rounds) dan disembunyikan dari serialisasi model via `$hidden = ['user_password']`.
+2. **Google reCAPTCHA v2**: Memblokir bot dan *credential stuffing* pada endpoint `/login`.
+3. **Email OTP 6-Digit (2FA SMTP)**: Single-use, berlaku 5 menit, terkunci otomatis setelah 5 percobaan gagal. Mengirimkan email via `smtp.gmail.com:587 TLS`.
+4. **Enkripsi Simetris AES-256 (Mandat UU PDP No. 27/2022)**: Seluruh field klinis sensitif pada tabel `rekam_medis` (`keluhan`, `diagnosa`, `tanda_vital`, `tindakan`, `resep_obat`, `catatan_dokter`) dienkripsi dengan cipher **AES-256-CBC** pada lapisan model Eloquent (`encrypted` cast) menggunakan `APP_KEY`.
+5. **SQL Injection Prevention**: Seluruh query database menggunakan parameterized prepared statements via PDO / Eloquent ORM.
+6. **Rate Limiting**: `/login` (5/menit), `/verify-otp` (10/menit), `/resend-otp` (3/menit), API umum (60/menit).
 
 ---
 
-## 5. Pengujian Otomatis (PHPUnit Test Suite)
+## 5. Alur Integrasi Frontend (End-to-End Workflows)
 
-Seluruh endpoint dan aturan bisnis telah diuji secara menyeluruh menggunakan automated feature tests dengan status **100% PASS**:
-- `Tests\Feature\AuthLoginTest` (13 tests)
-- `Tests\Feature\BookingTest` (5 tests)
-- `Tests\Feature\LoketTest` (5 tests)
-- `Tests\Feature\DokterPoliAndRekamMedisTest` (2 tests)
-- `Tests\Feature\AdminJadwalAndLaporanTest` (4 tests)
-- `Tests\Feature\QueueTrackerTest` (4 tests)
-- `Tests\Feature\PatientRegistrationTest` (6 tests)
-- `Tests\Feature\SecurityFeaturesTest` (13 tests)
-- `Tests\Unit\ExampleTest` & `Tests\Feature\ExampleTest` (2 tests)
+1. **Pasien — Profil & Keamanan**:
+   - `GET /api/me` -> tampilkan profil & No. RM -> `PUT /api/me` untuk simpan nama/WA/alamat -> `PUT /api/me/password` untuk ubah kata sandi.
+2. **Pasien — Booking & Reschedule**:
+   - `GET /api/booking/dokter` -> `POST /api/booking/cek-kuota` -> `POST /api/booking` (terima QR code & email) -> opsional `PUT /api/booking/{id}/ubah-jadwal` (reschedule tanpa mengubah kode QR e-tiket) atau `POST /api/booking/{id}/batal`.
+3. **Admin Loket — Walk-in Pasien Lama/Baru & Pemanggilan**:
+   - `GET /api/loket/pasien/cari?nik=...` untuk memperoleh `pasien_user_id` -> `POST /api/loket/pendaftaran-walkin` -> `POST /api/loket/antrean/{id}/panggil` (memicu TV TTS + Email pasien) -> `POST /api/loket/antrean/{id}/layani` -> `POST /api/loket/antrean/{id}/selesai`.
+4. **Admin — Tambah Dokter & Jadwal Cuti**:
+   - `POST /api/admin/dokter` (NIP, nama, poli_id, SIP) -> `POST /api/admin/jadwal` -> `PUT /api/admin/jadwal/{id}` (update kuota, `status: 'cuti'`, `keterangan_cuti`).
+5. **Dokter Poli — Pemeriksaan & Rekam Medis**:
+   - `GET /api/dokter/antrean-hari-ini` -> `POST /api/dokter/antrean/{id}/layani` (atau `POST /api/loket/antrean/{id}/layani`) -> `GET /api/dokter/pasien/{id}/rekam-medis` -> `POST /api/dokter/rekam-medis` (termasuk `catatan_dokter`, otomatis menandai antrean `selesai`).
 
-**Total Test Suite Result**:
+---
+
+## 6. Pengujian Otomatis & Verifikasi Sistem (PHPUnit)
+
 ```bash
-Tests:    54 passed (543 assertions)
-Duration: ~7 seconds
+docker exec kliniku php artisan test
 ```
+
+Seluruh 9 suite pengujian otomatis (60 test cases, 669 assertions) terverifikasi **100% PASS**:
+- `Tests\Unit\ExampleTest` (1 test)
+- `Tests\Feature\AdminJadwalAndLaporanTest` (6 tests)
+- `Tests\Feature\AuthLoginTest` (15 tests)
+- `Tests\Feature\BookingTest` (6 tests)
+- `Tests\Feature\DokterPoliAndRekamMedisTest` (2 tests — memverifikasi enkripsi AES-256 langsung pada raw DB termasuk `catatan_dokter`)
+- `Tests\Feature\ExampleTest` (1 test)
+- `Tests\Feature\LoketTest` (6 tests)
+- `Tests\Feature\PatientRegistrationTest` (6 tests)
+- `Tests\Feature\QueueTrackerTest` (4 tests)
+- `Tests\Feature\SecurityFeaturesTest` (13 tests)

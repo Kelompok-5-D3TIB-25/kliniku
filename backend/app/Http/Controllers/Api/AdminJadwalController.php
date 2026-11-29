@@ -50,11 +50,34 @@ class AdminJadwalController extends Controller
             ->orderBy('jadwal_jammulai', 'asc')
             ->get();
 
-        $data = $jadwals->map(function ($j) {
+        $today = Carbon::today();
+        $refDateParam = $request->query('tanggal');
+
+        $data = $jadwals->map(function ($j) use ($today, $refDateParam) {
+            // Tentukan tanggal referensi untuk menghitung kuota terpakai:
+            // Jika parameter tanggal diberikan gunakan tanggal tsb, else hari ini jika hari_angka cocok, atau hari terdekat berikutnya
+            if (!empty($refDateParam)) {
+                $targetDate = Carbon::parse($refDateParam)->toDateString();
+            } elseif ((int) $j->jadwal_hari === (int) $today->dayOfWeekIso) {
+                $targetDate = $today->toDateString();
+            } else {
+                $diffDays = ($j->jadwal_hari - $today->dayOfWeekIso + 7) % 7;
+                $targetDate = $today->copy()->addDays($diffDays)->toDateString();
+            }
+
+            $kuotaTerpakai = Antrean::where('antrean_dokter_user_id', $j->jadwal_dokter_user_id)
+                ->where('antrean_tanggal', $targetDate)
+                ->where('antrean_status', '!=', 'batal')
+                ->count();
+
+            $kuotaMaks = (int) $j->jadwal_kuota;
+
             return [
                 'jadwal_id' => $j->jadwal_id,
                 'dokter' => [
                     'dokter_user_id' => $j->jadwal_dokter_user_id,
+                    'nip' => $j->dokter->dokter_nip ?? null,
+                    'sip' => $j->dokter->dokter_sip ?? null,
                     'nama' => $j->dokter->user->user_nama ?? null,
                     'spesialisasi' => $j->dokter->dokter_spesialisasi ?? null,
                     'poli' => $j->dokter->poli->poli_nama ?? null,
@@ -63,8 +86,12 @@ class AdminJadwalController extends Controller
                 'hari_nama' => $this->quotaEngine->getDayName($j->jadwal_hari),
                 'jam_mulai' => $j->jadwal_jammulai,
                 'jam_selesai' => $j->jadwal_jamselesai,
-                'kuota' => $j->jadwal_kuota,
+                'kuota' => $kuotaMaks,
+                'kuota_terpakai' => $kuotaTerpakai,
+                'sisa_kuota' => max(0, $kuotaMaks - $kuotaTerpakai),
+                'tanggal_referensi' => $targetDate,
                 'status' => $j->jadwal_status,
+                'keterangan_cuti' => $j->jadwal_keterangan_cuti,
             ];
         });
 
@@ -89,6 +116,7 @@ class AdminJadwalController extends Controller
             'jam_selesai' => 'required|date_format:H:i|after:jam_mulai',
             'kuota' => 'nullable|integer|min:1|max:200',
             'status' => 'nullable|in:aktif,cuti,tutup',
+            'keterangan_cuti' => 'nullable|string|max:255',
         ], [
             'dokter_user_id.required' => 'Dokter wajib dipilih.',
             'dokter_user_id.exists' => 'Dokter tidak ditemukan.',
@@ -125,6 +153,7 @@ class AdminJadwalController extends Controller
             'jadwal_jamselesai' => $request->jam_selesai,
             'jadwal_kuota' => $request->kuota ?? 25,
             'jadwal_status' => $request->status ?? 'aktif',
+            'jadwal_keterangan_cuti' => $request->keterangan_cuti,
         ]);
 
         $jadwal->load(['dokter.user', 'dokter.poli']);
@@ -140,6 +169,7 @@ class AdminJadwalController extends Controller
                 'jam_selesai' => $jadwal->jadwal_jamselesai,
                 'kuota' => $jadwal->jadwal_kuota,
                 'status' => $jadwal->jadwal_status,
+                'keterangan_cuti' => $jadwal->jadwal_keterangan_cuti,
             ],
         ], 201);
     }
@@ -164,6 +194,7 @@ class AdminJadwalController extends Controller
             'jam_selesai' => 'nullable|date_format:H:i',
             'kuota' => 'nullable|integer|min:1|max:200',
             'status' => 'nullable|in:aktif,cuti,tutup',
+            'keterangan_cuti' => 'nullable|string|max:255',
         ]);
 
         if ($validator->fails()) {
@@ -188,6 +219,14 @@ class AdminJadwalController extends Controller
         }
         if ($request->filled('status')) {
             $jadwal->jadwal_status = $request->status;
+            // Jika status dikembalikan ke aktif dan keterangan_cuti tidak dikirim, bersihkan alasan cuti
+            if ($request->status === 'aktif' && !$request->exists('keterangan_cuti')) {
+                $jadwal->jadwal_keterangan_cuti = null;
+            }
+        }
+        if ($request->exists('keterangan_cuti')) {
+            $note = trim((string) ($request->keterangan_cuti ?? ''));
+            $jadwal->jadwal_keterangan_cuti = $note !== '' ? $note : null;
         }
 
         $jadwal->save();
@@ -203,6 +242,7 @@ class AdminJadwalController extends Controller
                 'jam_selesai' => $jadwal->jadwal_jamselesai,
                 'kuota' => $jadwal->jadwal_kuota,
                 'status' => $jadwal->jadwal_status,
+                'keterangan_cuti' => $jadwal->jadwal_keterangan_cuti,
             ],
         ], 200);
     }

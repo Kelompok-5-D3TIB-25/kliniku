@@ -23,6 +23,7 @@ class RekamMedis extends Model
         'rekam_medis_tanda_vital',
         'rekam_medis_tindakan',
         'rekam_medis_resep_obat',
+        'rekam_medis_catatan_dokter',
     ];
 
     /**
@@ -36,6 +37,7 @@ class RekamMedis extends Model
         'rekam_medis_tanda_vital' => 'encrypted',
         'rekam_medis_tindakan' => 'encrypted',
         'rekam_medis_resep_obat' => 'encrypted',
+        'rekam_medis_catatan_dokter' => 'encrypted',
     ];
 
     public function antrean()

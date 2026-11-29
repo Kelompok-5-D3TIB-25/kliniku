@@ -241,6 +241,48 @@ class LoketTest extends TestCase
             ],
         ]);
 
+        // 5. Selesai langsung dari Loket
+        $selesaiResponse = $this->withHeader('Authorization', 'Bearer ' . $stafToken)
+            ->postJson("/api/v1/loket/antrean/{$antrean->antrean_id}/selesai");
+
+        $selesaiResponse->assertStatus(200);
+        $selesaiResponse->assertJson([
+            'status' => 'success',
+            'data' => [
+                'antrean_status' => 'selesai',
+            ],
+        ]);
+
         $antrean->delete();
+    }
+
+    public function test_admin_can_search_existing_patient_by_nik_and_keyword(): void
+    {
+        $stafToken = $this->getStafToken();
+
+        // Search exact NIK of seeded patient USR-PAS-0001
+        $resExact = $this->withHeader('Authorization', 'Bearer ' . $stafToken)
+            ->getJson('/api/loket/pasien/cari?nik=3372020912254658');
+
+        $resExact->assertStatus(200);
+        $resExact->assertJson([
+            'status' => 'success',
+            'data' => [
+                'pasien_user_id' => 'USR-PAS-0001',
+                'nik' => '3372020912254658',
+                'norm' => 'RM-2026-0001',
+            ],
+        ]);
+
+        // Non-existent NIK returns 404
+        $resMissing = $this->withHeader('Authorization', 'Bearer ' . $stafToken)
+            ->getJson('/api/loket/pasien/cari?nik=9999999999999999');
+        $resMissing->assertStatus(404);
+
+        // Keyword search returns list
+        $resKeyword = $this->withHeader('Authorization', 'Bearer ' . $stafToken)
+            ->getJson('/api/loket/pasien/cari?q=Yusuf');
+        $resKeyword->assertStatus(200);
+        $this->assertNotEmpty($resKeyword->json('data'));
     }
 }

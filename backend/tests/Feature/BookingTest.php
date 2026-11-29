@@ -198,5 +198,69 @@ class BookingTest extends TestCase
 
         $second->assertStatus(422);
         $this->assertStringContainsString('sudah memiliki antrean aktif', $second->json('message'));
+
+        // Clean up
+        Antrean::where('antrean_id', $first->json('data.antrean_id'))->delete();
+    }
+
+    public function test_patient_can_reschedule_booking_without_changing_qr_code(): void
+    {
+        Mail::fake();
+
+        $token = $this->getPatientToken('USR-PAS-0001');
+        $date1 = $this->getNextPracticeDate('USR-DOC-001');
+
+        // Find another valid practice date within H-7 for USR-DOC-001
+        $jadwalDays = Jadwal::where('jadwal_dokter_user_id', 'USR-DOC-001')
+            ->where('jadwal_status', 'aktif')
+            ->pluck('jadwal_hari')
+            ->toArray();
+
+        $date2 = null;
+        for ($i = 1; $i <= 7; $i++) {
+            $candidate = Carbon::today()->addDays($i);
+            if ($candidate->toDateString() !== $date1 && in_array($candidate->dayOfWeekIso, $jadwalDays)) {
+                $date2 = $candidate->toDateString();
+                break;
+            }
+        }
+        if (!$date2) {
+            $date2 = $date1;
+        }
+
+        Antrean::where('antrean_pasien_user_id', 'USR-PAS-0001')
+            ->whereIn('antrean_tanggal', [$date1, $date2])
+            ->delete();
+
+        $createRes = $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->postJson('/api/booking', [
+                'dokter_user_id' => 'USR-DOC-001',
+                'tanggal' => $date1,
+                'keluhan' => 'Konsultasi awal',
+            ]);
+        $createRes->assertStatus(201);
+
+        $antreanId = $createRes->json('data.antrean_id');
+        $originalQr = $createRes->json('data.antrean_qr_code');
+
+        $rescheduleRes = $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->putJson("/api/booking/{$antreanId}/ubah-jadwal", [
+                'tanggal' => $date2,
+                'dokter_user_id' => 'USR-DOC-001',
+                'keluhan' => 'Jadwal disesuaikan',
+            ]);
+
+        $rescheduleRes->assertStatus(200);
+        $rescheduleRes->assertJson([
+            'status' => 'success',
+            'data' => [
+                'antrean_id' => $antreanId,
+                'antrean_tanggal' => $date2,
+                'antrean_qr_code' => $originalQr,
+                'catatan' => 'Jadwal disesuaikan',
+            ],
+        ]);
+
+        Antrean::where('antrean_id', $antreanId)->delete();
     }
 }

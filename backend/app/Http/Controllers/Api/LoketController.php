@@ -376,9 +376,11 @@ class LoketController extends Controller
 
     /**
      * Memperbarui status antrean menjadi 'sedang_diperiksa'.
+     * Dapat diakses oleh role 'staf' (Admin Loket) maupun 'dokter' (Dokter Poli yang bersangkutan).
      */
     public function layani(string $id, Request $request): JsonResponse
     {
+        $user = $request->user();
         $antrean = Antrean::find($id);
 
         if (!$antrean) {
@@ -386,6 +388,20 @@ class LoketController extends Controller
                 'status' => 'error',
                 'message' => 'Data antrean tidak ditemukan.',
             ], 404);
+        }
+
+        if ($user && $user->user_role === 'dokter' && $antrean->antrean_dokter_user_id !== $user->user_id) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Anda tidak memiliki wewenang untuk memeriksa antrean dokter lain.',
+            ], 403);
+        }
+
+        if (in_array($antrean->antrean_status, ['selesai', 'batal'], true)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => "Antrean berstatus '{$antrean->antrean_status}' tidak dapat diubah ke sedang diperiksa.",
+            ], 422);
         }
 
         $antrean->antrean_status = 'sedang_diperiksa';
@@ -399,6 +415,128 @@ class LoketController extends Controller
                 'antrean_nomor' => $antrean->antrean_nomor,
                 'antrean_status' => $antrean->antrean_status,
             ],
+        ], 200);
+    }
+
+    /**
+     * Menandai antrean selesai langsung dari loket admin (US-04 / US-08).
+     */
+    public function selesai(string $id, Request $request): JsonResponse
+    {
+        $antrean = Antrean::find($id);
+
+        if (!$antrean) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Data antrean tidak ditemukan.',
+            ], 404);
+        }
+
+        if ($antrean->antrean_status === 'batal') {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Antrean yang telah dibatalkan tidak dapat ditandai selesai.',
+            ], 422);
+        }
+
+        $antrean->antrean_status = 'selesai';
+        if (!$antrean->antrean_waktu_selesai) {
+            $antrean->antrean_waktu_selesai = Carbon::now();
+        }
+        $antrean->save();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Antrean {$antrean->antrean_nomor} telah ditandai selesai.",
+            'data' => [
+                'antrean_id' => $antrean->antrean_id,
+                'antrean_nomor' => $antrean->antrean_nomor,
+                'antrean_status' => $antrean->antrean_status,
+                'waktu_selesai' => $antrean->antrean_waktu_selesai?->format('H:i:s'),
+            ],
+        ], 200);
+    }
+
+    /**
+     * Mencari data pasien lama berdasarkan NIK, Nama, atau No. RM untuk pendaftaran walk-in (US-08).
+     */
+    public function cariPasien(Request $request): JsonResponse
+    {
+        $nik = trim((string) ($request->input('nik') ?? ''));
+        $keyword = trim((string) ($request->input('q') ?? ''));
+
+        if ($nik === '' && $keyword === '') {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Parameter pencarian nik atau q wajib diisi.',
+            ], 422);
+        }
+
+        $formatPatient = function (Pasien $p): array {
+            $tglLahir = $p->pasien_tgllahir
+                ? (is_string($p->pasien_tgllahir) ? substr($p->pasien_tgllahir, 0, 10) : $p->pasien_tgllahir->format('Y-m-d'))
+                : null;
+
+            return [
+                'pasien_user_id' => $p->pasien_user_id,
+                'user_id' => $p->pasien_user_id,
+                'nama' => $p->user->user_nama ?? null,
+                'nik' => $p->user->user_nik ?? null,
+                'nowa' => $p->user->user_nowa ?? null,
+                'email' => $p->user->user_email ?? null,
+                'norm' => $p->pasien_norm,
+                'jeniskelamin' => $p->pasien_jeniskelamin,
+                'tgllahir' => $tglLahir,
+                'alamat' => $p->pasien_alamat,
+                'nobpjs' => $p->pasien_nobpjs,
+                'goldarah' => $p->pasien_goldarah,
+                'alergiobat' => $p->pasien_alergiobat,
+            ];
+        };
+
+        // Pencarian persis menggunakan NIK (16 digit atau input nik)
+        if ($nik !== '') {
+            $pasien = Pasien::with('user')
+                ->whereHas('user', function ($q) use ($nik) {
+                    $q->where('user_nik', $nik);
+                })
+                ->first();
+
+            if (!$pasien) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Pasien dengan NIK tersebut tidak ditemukan.',
+                ], 404);
+            }
+
+            $formatted = $formatPatient($pasien);
+            $formatted['matches'] = [$formatted];
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Data pasien ditemukan.',
+                'data' => $formatted,
+            ], 200);
+        }
+
+        // Pencarian bebas menggunakan keyword (NIK, nama, atau No. RM)
+        $matches = Pasien::with('user')
+            ->where(function ($query) use ($keyword) {
+                $query->where('pasien_norm', 'LIKE', "%{$keyword}%")
+                    ->orWhereHas('user', function ($uq) use ($keyword) {
+                        $uq->where('user_nik', 'LIKE', "%{$keyword}%")
+                            ->orWhere('user_nama', 'LIKE', "%{$keyword}%");
+                    });
+            })
+            ->limit(20)
+            ->get()
+            ->map($formatPatient)
+            ->values();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => $matches->isEmpty() ? 'Data pasien tidak ditemukan.' : 'Data pasien ditemukan.',
+            'data' => $matches,
         ], 200);
     }
 
