@@ -20,6 +20,7 @@ class Jadwal extends Model
         'jadwal_jamselesai',
         'jadwal_kuota',
         'jadwal_status',
+        'jadwal_keterangan_cuti',
     ];
 
     protected $casts = [
