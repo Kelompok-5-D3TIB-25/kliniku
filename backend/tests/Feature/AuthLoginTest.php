@@ -283,32 +283,35 @@ class AuthLoginTest extends TestCase
 
         $token = app(JwtService::class)->generateToken($user);
 
-        $response = $this->withHeader('Authorization', 'Bearer ' . $token)
-            ->putJson('/api/me', [
-                'nama' => 'Yusuf Hidayat Updated',
-                'nowa' => '6281234567899',
-                'alamat' => 'Jl. Jenderal Sudirman No. 99, Surakarta',
-            ]);
-
-        $response->assertStatus(200);
-        $response->assertJson([
-            'success' => true,
-            'data' => [
-                'user_id' => 'USR-PAS-0001',
-                'user_nama' => 'Yusuf Hidayat Updated',
-                'user_nowa' => '081234567899',
-                'profile' => [
+        try {
+            $response = $this->withHeader('Authorization', 'Bearer ' . $token)
+                ->putJson('/api/me', [
+                    'nama' => 'Yusuf Hidayat Updated',
+                    'nowa' => '6281234567899',
                     'alamat' => 'Jl. Jenderal Sudirman No. 99, Surakarta',
-                ],
-            ],
-        ]);
+                ]);
 
-        // Restore original values
-        $user->update([
-            'user_nama' => $originalNama,
-            'user_nowa' => $originalNowa,
-        ]);
-        $user->pasien->update(['pasien_alamat' => $originalAlamat]);
+            $response->assertStatus(200);
+            $response->assertJson([
+                'success' => true,
+                'data' => [
+                    'user_id' => 'USR-PAS-0001',
+                    'user_nama' => 'Yusuf Hidayat Updated',
+                    'user_nowa' => '081234567899',
+                    'profile' => [
+                        'alamat' => 'Jl. Jenderal Sudirman No. 99, Surakarta',
+                    ],
+                ],
+            ]);
+        } finally {
+            User::where('user_id', 'USR-PAS-0001')->update([
+                'user_nama' => $originalNama,
+                'user_nowa' => $originalNowa,
+            ]);
+            \App\Models\Pasien::where('pasien_user_id', 'USR-PAS-0001')->update([
+                'pasien_alamat' => $originalAlamat,
+            ]);
+        }
     }
 
     public function test_authenticated_user_can_change_password_with_valid_current_password(): void
