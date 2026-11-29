@@ -54,6 +54,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
     Route::middleware('jwt.auth')->group(function () {
         Route::get('/me', [LoginController::class, 'me']);
         Route::get('/auth/me', [LoginController::class, 'me']);
+        Route::put('/me', [LoginController::class, 'updateProfile']);
+        Route::put('/auth/me', [LoginController::class, 'updateProfile']);
+        Route::put('/me/password', [LoginController::class, 'changePassword']);
+        Route::put('/auth/me/password', [LoginController::class, 'changePassword']);
         Route::post('/logout', [LoginController::class, 'logout']);
         Route::post('/auth/logout', [LoginController::class, 'logout']);
 
@@ -131,6 +135,10 @@ Route::middleware('throttle:api')->group(function () {
     Route::middleware('jwt.auth')->group(function () {
         Route::get('/me', [LoginController::class, 'me']);
         Route::get('/auth/me', [LoginController::class, 'me']);
+        Route::put('/me', [LoginController::class, 'updateProfile']);
+        Route::put('/auth/me', [LoginController::class, 'updateProfile']);
+        Route::put('/me/password', [LoginController::class, 'changePassword']);
+        Route::put('/auth/me/password', [LoginController::class, 'changePassword']);
         Route::post('/logout', [LoginController::class, 'logout']);
         Route::post('/auth/logout', [LoginController::class, 'logout']);
 
