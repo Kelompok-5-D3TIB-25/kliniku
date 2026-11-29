@@ -87,6 +87,17 @@ class DokterPoliAndRekamMedisTest extends TestCase
 
         $secretDiagnosis = 'J06.9 - Acute upper respiratory infection, unspecified';
         $secretPrescription = 'Amoxicillin 500mg 3x1, Paracetamol 500mg 3x1';
+        $secretNote = 'Istirahat cukup 3 hari, banyak minum air putih.';
+
+        // Doctor can click Periksa (layani) on their own patient queue via /loket/antrean/{id}/layani or /dokter/antrean/{id}/layani
+        $layaniLoketRes = $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->postJson("/api/loket/antrean/{$antrean->antrean_id}/layani");
+        $layaniLoketRes->assertStatus(200);
+        $layaniLoketRes->assertJson(['data' => ['antrean_status' => 'sedang_diperiksa']]);
+
+        $layaniDokterRes = $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->postJson("/api/dokter/antrean/{$antrean->antrean_id}/layani");
+        $layaniDokterRes->assertStatus(200);
 
         $response = $this->withHeader('Authorization', 'Bearer ' . $token)
             ->postJson('/api/v1/dokter/rekam-medis', [
@@ -96,6 +107,7 @@ class DokterPoliAndRekamMedisTest extends TestCase
                 'tanda_vital' => 'TD: 120/80 mmHg, Suhu: 38.2 C, Nadi: 88 bpm',
                 'tindakan' => 'Pemeriksaan fisik toraks dan auskultasi paru',
                 'resep_obat' => $secretPrescription,
+                'catatan_dokter' => $secretNote,
             ]);
 
         $response->assertStatus(201);
@@ -104,6 +116,7 @@ class DokterPoliAndRekamMedisTest extends TestCase
             'data' => [
                 'antrean_status' => 'selesai',
                 'diagnosa' => $secretDiagnosis,
+                'catatan_dokter' => $secretNote,
             ],
         ]);
 
@@ -121,6 +134,7 @@ class DokterPoliAndRekamMedisTest extends TestCase
         $this->assertNotNull($rawRecord);
         $this->assertStringNotContainsString($secretDiagnosis, $rawRecord->rekam_medis_diagnosa, 'Raw DB field must be encrypted!');
         $this->assertStringNotContainsString($secretPrescription, $rawRecord->rekam_medis_resep_obat, 'Raw DB field must be encrypted!');
+        $this->assertStringNotContainsString($secretNote, $rawRecord->rekam_medis_catatan_dokter, 'Raw DB catatan_dokter must be encrypted!');
 
         // Patient can view their own medical history
         $patientToken = $this->getPatientToken('USR-PAS-0001');
@@ -129,6 +143,7 @@ class DokterPoliAndRekamMedisTest extends TestCase
 
         $patientResponse->assertStatus(200);
         $this->assertStringContainsString($secretDiagnosis, json_encode($patientResponse->json()));
+        $this->assertStringContainsString($secretNote, json_encode($patientResponse->json()));
 
         // Single detail
         $detailResponse = $this->withHeader('Authorization', 'Bearer ' . $patientToken)
@@ -140,6 +155,7 @@ class DokterPoliAndRekamMedisTest extends TestCase
             'data' => [
                 'rekam_medis_id' => $rmId,
                 'diagnosa' => $secretDiagnosis,
+                'catatan_dokter' => $secretNote,
             ],
         ]);
 

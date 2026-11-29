@@ -78,17 +78,25 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
             Route::get('/dokter/antrean-hari-ini', [DokterPoliController::class, 'antreanHariIni']);
             Route::get('/dokter/pasien/{pasien_user_id}/rekam-medis', [DokterPoliController::class, 'riwayatPasien']);
             Route::post('/dokter/rekam-medis', [DokterPoliController::class, 'simpanPemeriksaan']);
+            Route::post('/dokter/antrean/{id}/layani', [LoketController::class, 'layani']);
+        });
+
+        // Shared Staf & Dokter queue service start
+        Route::middleware('role:staf,dokter')->group(function () {
+            Route::post('/loket/antrean/{id}/layani', [LoketController::class, 'layani']);
         });
 
         // Admin Loket / Staf operations (US-04, US-06, US-08, US-09)
         Route::middleware('role:staf')->group(function () {
             Route::post('/loket/checkin-qr', [LoketController::class, 'checkInQr']);
             Route::post('/loket/pendaftaran-walkin', [LoketController::class, 'pendaftaranWalkin']);
+            Route::match(['get', 'post'], '/loket/pasien/cari', [LoketController::class, 'cariPasien']);
+            Route::match(['get', 'post'], '/loket/pasien/cari-nik', [LoketController::class, 'cariPasien']);
             Route::get('/loket/antrean-hari-ini', [LoketController::class, 'antreanHariIni']);
             Route::post('/loket/antrean/{id}/panggil', [LoketController::class, 'panggil']);
             Route::post('/loket/antrean/{id}/panggil-ulang', [LoketController::class, 'panggilUlang']);
             Route::post('/loket/antrean/{id}/lewati', [LoketController::class, 'lewati']);
-            Route::post('/loket/antrean/{id}/layani', [LoketController::class, 'layani']);
+            Route::post('/loket/antrean/{id}/selesai', [LoketController::class, 'selesai']);
 
             // Doctor Schedule & Quota Management (US-06)
             Route::get('/admin/jadwal', [AdminJadwalController::class, 'index']);
@@ -156,16 +164,23 @@ Route::middleware('throttle:api')->group(function () {
             Route::get('/dokter/antrean-hari-ini', [DokterPoliController::class, 'antreanHariIni']);
             Route::get('/dokter/pasien/{pasien_user_id}/rekam-medis', [DokterPoliController::class, 'riwayatPasien']);
             Route::post('/dokter/rekam-medis', [DokterPoliController::class, 'simpanPemeriksaan']);
+            Route::post('/dokter/antrean/{id}/layani', [LoketController::class, 'layani']);
+        });
+
+        Route::middleware('role:staf,dokter')->group(function () {
+            Route::post('/loket/antrean/{id}/layani', [LoketController::class, 'layani']);
         });
 
         Route::middleware('role:staf')->group(function () {
             Route::post('/loket/checkin-qr', [LoketController::class, 'checkInQr']);
             Route::post('/loket/pendaftaran-walkin', [LoketController::class, 'pendaftaranWalkin']);
+            Route::match(['get', 'post'], '/loket/pasien/cari', [LoketController::class, 'cariPasien']);
+            Route::match(['get', 'post'], '/loket/pasien/cari-nik', [LoketController::class, 'cariPasien']);
             Route::get('/loket/antrean-hari-ini', [LoketController::class, 'antreanHariIni']);
             Route::post('/loket/antrean/{id}/panggil', [LoketController::class, 'panggil']);
             Route::post('/loket/antrean/{id}/panggil-ulang', [LoketController::class, 'panggilUlang']);
             Route::post('/loket/antrean/{id}/lewati', [LoketController::class, 'lewati']);
-            Route::post('/loket/antrean/{id}/layani', [LoketController::class, 'layani']);
+            Route::post('/loket/antrean/{id}/selesai', [LoketController::class, 'selesai']);
 
             Route::get('/admin/jadwal', [AdminJadwalController::class, 'index']);
             Route::post('/admin/jadwal', [AdminJadwalController::class, 'store']);

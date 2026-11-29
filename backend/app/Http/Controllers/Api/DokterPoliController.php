@@ -128,6 +128,7 @@ class DokterPoliController extends Controller
                         'tanda_vital' => $r->rekam_medis_tanda_vital,
                         'tindakan' => $r->rekam_medis_tindakan,
                         'resep_obat' => $r->rekam_medis_resep_obat,
+                        'catatan_dokter' => $r->rekam_medis_catatan_dokter,
                         'waktu_pencatatan' => $r->created_at?->format('Y-m-d H:i:s'),
                     ];
                 }),
@@ -151,6 +152,7 @@ class DokterPoliController extends Controller
             'tanda_vital' => 'nullable|string',
             'tindakan' => 'nullable|string',
             'resep_obat' => 'nullable|string',
+            'catatan_dokter' => 'nullable|string',
         ], [
             'antrean_id.required' => 'ID Antrean wajib diisi.',
             'antrean_id.exists' => 'Data antrean tidak ditemukan.',
@@ -189,6 +191,7 @@ class DokterPoliController extends Controller
                     'rekam_medis_tanda_vital' => $request->tanda_vital ?? '-',
                     'rekam_medis_tindakan' => $request->tindakan ?? '-',
                     'rekam_medis_resep_obat' => $request->resep_obat ?? '-',
+                    'rekam_medis_catatan_dokter' => $request->catatan_dokter,
                 ]);
 
                 // Update status antrean menjadi selesai
@@ -217,6 +220,7 @@ class DokterPoliController extends Controller
                     'tanda_vital' => $rekamMedis->rekam_medis_tanda_vital,
                     'tindakan' => $rekamMedis->rekam_medis_tindakan,
                     'resep_obat' => $rekamMedis->rekam_medis_resep_obat,
+                    'catatan_dokter' => $rekamMedis->rekam_medis_catatan_dokter,
                     'waktu_selesai' => $antrean->antrean_waktu_selesai->format('H:i:s'),
                 ],
             ], 201);
