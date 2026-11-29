@@ -347,4 +347,90 @@ class AuthLoginTest extends TestCase
         // Restore original password hash
         $user->update(['user_password' => $originalHash]);
     }
+
+    public function test_doctor_can_login_with_email_and_sends_otp(): void
+    {
+        Mail::fake();
+
+        // Dokter Siti Nurhaliza via field 'email'
+        $response1 = $this->postJson('/api/v1/login', [
+            'email' => 'sitinurhaliza4523@gmail.com',
+            'password' => 'Dokter123!',
+            'recaptcha_token' => 'test-valid-token',
+        ]);
+
+        $response1->assertStatus(200);
+        $response1->assertJson([
+            'success' => true,
+            'step' => 'otp_verification',
+            'data' => ['channel' => 'email'],
+        ]);
+
+        Mail::assertSent(OtpMail::class, fn ($mail) => $mail->hasTo('sitinurhaliza4523@gmail.com'));
+
+        // Dokter Ratna Kartika via field 'identifier'
+        $response2 = $this->postJson('/api/v1/login', [
+            'identifier' => 'ratnakartika134@gmail.com',
+            'password' => 'Dokter123!',
+            'recaptcha_token' => 'test-valid-token',
+        ]);
+
+        $response2->assertStatus(200);
+        Mail::assertSent(OtpMail::class, fn ($mail) => $mail->hasTo('ratnakartika134@gmail.com'));
+    }
+
+    public function test_admin_can_login_with_email_and_sends_otp(): void
+    {
+        Mail::fake();
+
+        $response = $this->postJson('/api/v1/login', [
+            'email' => 'rinawijayanti771@gmail.com',
+            'password' => 'Admin123!',
+            'recaptcha_token' => 'test-valid-token',
+        ]);
+
+        $response->assertStatus(200);
+        $response->assertJson([
+            'success' => true,
+            'step' => 'otp_verification',
+            'data' => ['channel' => 'email'],
+        ]);
+
+        Mail::assertSent(OtpMail::class, fn ($mail) => $mail->hasTo('rinawijayanti771@gmail.com'));
+    }
+
+    public function test_patient_cannot_login_with_email(): void
+    {
+        $response = $this->postJson('/api/v1/login', [
+            'email' => 'lintarkertapati@student.uns.ac.id',
+            'password' => 'Pasien123!',
+            'recaptcha_token' => 'test-valid-token',
+        ]);
+
+        $response->assertStatus(422);
+        $response->assertJsonValidationErrors(['email']);
+    }
+
+    public function test_doctor_and_admin_cannot_login_with_nik(): void
+    {
+        // Admin trying with NIK
+        $adminRes = $this->postJson('/api/v1/login', [
+            'nik' => '3372045508950001',
+            'password' => 'Admin123!',
+            'recaptcha_token' => 'test-valid-token',
+        ]);
+
+        $adminRes->assertStatus(422);
+        $adminRes->assertJsonValidationErrors(['nik']);
+
+        // Doctor trying with NIK
+        $docRes = $this->postJson('/api/v1/login', [
+            'nik' => '3372024809880002',
+            'password' => 'Dokter123!',
+            'recaptcha_token' => 'test-valid-token',
+        ]);
+
+        $docRes->assertStatus(422);
+        $docRes->assertJsonValidationErrors(['nik']);
+    }
 }

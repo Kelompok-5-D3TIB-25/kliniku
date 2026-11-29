@@ -51,17 +51,60 @@ class LoginController extends Controller
             ], 422);
         }
 
-        // 2. Verify User Credentials (NIK & Password)
-        /** @var User|null $user */
-        $user = User::with(['pasien.poli', 'dokter.poli', 'staf'])
-            ->where('user_nik', $validated['nik'])
-            ->first();
+        // 2. Verify User Credentials (Pasien via NIK; Admin/Dokter via Email)
+        $loginEmail = !empty($validated['email']) ? trim(strtolower((string) $validated['email'])) : null;
+        $loginNik = !empty($validated['nik']) ? trim((string) $validated['nik']) : null;
 
-        if (!$user || !Hash::check($validated['password'], $user->user_password)) {
+        if ($loginEmail !== null && $loginNik !== null) {
             return response()->json([
                 'success' => false,
-                'message' => 'Login gagal. NIK atau kata sandi yang Anda masukkan tidak sesuai.',
-            ], 401);
+                'message' => 'Gunakan salah satu metode login: NIK (untuk pasien) atau email (untuk dokter/admin).',
+            ], 422);
+        }
+
+        /** @var User|null $user */
+        if ($loginEmail !== null) {
+            $user = User::with(['pasien.poli', 'dokter.poli', 'staf'])
+                ->where('user_email', $loginEmail)
+                ->first();
+
+            if (!$user || !Hash::check($validated['password'], $user->user_password)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Login gagal. Email atau kata sandi yang Anda masukkan tidak sesuai.',
+                ], 401);
+            }
+
+            if ($user->user_role === 'pasien') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Akun pasien wajib login menggunakan NIK (16 digit), bukan alamat email.',
+                    'errors' => [
+                        'email' => ['Akun pasien wajib login menggunakan NIK (16 digit).'],
+                    ],
+                ], 422);
+            }
+        } else {
+            $user = User::with(['pasien.poli', 'dokter.poli', 'staf'])
+                ->where('user_nik', $loginNik)
+                ->first();
+
+            if (!$user || !Hash::check($validated['password'], $user->user_password)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Login gagal. NIK atau kata sandi yang Anda masukkan tidak sesuai.',
+                ], 401);
+            }
+
+            if (in_array($user->user_role, ['dokter', 'staf'], true)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Akun dokter dan admin wajib login menggunakan alamat email, bukan NIK.',
+                    'errors' => [
+                        'nik' => ['Akun dokter dan admin wajib login menggunakan alamat email.'],
+                    ],
+                ], 422);
+            }
         }
 
         // 3. Check Account Status
