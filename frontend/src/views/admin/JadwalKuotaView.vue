@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
-import api from '@/services/api'
+import api, { adminApi } from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
@@ -90,11 +90,12 @@ const mapJadwalStatusLabel = (status) => {
 const fetchSchedules = async () => {
   isLoadingSchedules.value = true
   try {
-    const [meRes, poliRes, dokterRes, jadwalRes, antreanRes] = await Promise.all([
+    const [meRes, poliRes, adminDokterRes, dokterRes, jadwalRes, antreanRes] = await Promise.all([
       api.get('/me').catch(() => null),
       api.get('/polis').catch(() => null),
+      adminApi.getDoctors().catch(() => null),
       api.get('/booking/dokter').catch(() => null),
-      api.get('/admin/jadwal'),
+      adminApi.getSchedules(),
       api.get('/loket/antrean-hari-ini').catch(() => null),
     ])
 
@@ -116,9 +117,15 @@ const fetchSchedules = async () => {
       newSchedule.value.spesialis = poliList.value[0].nama
     }
 
-    const rawDokters = Array.isArray(dokterRes?.data?.data) ? dokterRes.data.data : []
+    const rawAdminDokters = Array.isArray(adminDokterRes?.data?.data)
+      ? adminDokterRes.data.data
+      : (Array.isArray(adminDokterRes?.data?.data?.dokter) ? adminDokterRes.data.data.dokter : [])
+    const rawBookingDokters = Array.isArray(dokterRes?.data?.data) ? dokterRes.data.data : []
+    const rawDokters = rawAdminDokters.length > 0 ? rawAdminDokters : rawBookingDokters
+
     doctorMasterList.value = rawDokters.map((d) => ({
       id: d.dokter_user_id,
+      nip: d.nip || '',
       nama: d.nama || '-',
       sip: d.sip || '-',
       spesialisasi: d.spesialisasi || '-',
@@ -128,7 +135,7 @@ const fetchSchedules = async () => {
 
     const dokterMap = new Map(doctorMasterList.value.map((d) => [String(d.id), d]))
 
-    // Hitung jumlah antrean terpakai hari ini per nama dokter (status aktif/selesai)
+    // Hitung fallback jumlah antrean terpakai hari ini per nama dokter jika API jadwal belum mengirim kuota_terpakai
     const todayAntreans = Array.isArray(antreanRes?.data?.data?.antrean)
       ? antreanRes.data.data.antrean
       : []
@@ -157,7 +164,16 @@ const fetchSchedules = async () => {
       const jamStart = j.jam_mulai ? String(j.jam_mulai).slice(0, 5) : '-'
       const jamEnd = j.jam_selesai ? String(j.jam_selesai).slice(0, 5) : '-'
       const isTodaySchedule = Number(j.hari_angka) === todayHariAngka
-      const kuotaTerpakai = j.status === 'aktif' && isTodaySchedule ? (usedByDoctorName[docName] || 0) : 0
+      const fallbackTerpakai = j.status === 'aktif' && isTodaySchedule ? (usedByDoctorName[docName] || 0) : 0
+      const hasBackendKuotaTerpakai =
+        j.kuota_terpakai !== undefined && j.kuota_terpakai !== null && j.kuota_terpakai !== ''
+      const kuotaTerpakai = hasBackendKuotaTerpakai ? Number(j.kuota_terpakai) : fallbackTerpakai
+      const kuotaMaksimal = Number(j.kuota || 0)
+      const sisaKuota =
+        j.sisa_kuota !== undefined && j.sisa_kuota !== null && j.sisa_kuota !== ''
+          ? Number(j.sisa_kuota)
+          : Math.max(0, kuotaMaksimal - kuotaTerpakai)
+      const keteranganCuti = j.keterangan_cuti ? String(j.keterangan_cuti) : ''
 
       return {
         id: j.jadwal_id,
@@ -166,18 +182,23 @@ const fetchSchedules = async () => {
         initial: getDoctorInitials(docName),
         nama: docName,
         spesialis: j.dokter?.poli || j.dokter?.spesialisasi || masterDoc?.poliNama || '-',
-        sip: masterDoc?.sip ? `SIP: ${masterDoc.sip}` : `ID: ${docId}`,
+        sip: j.dokter?.sip
+          ? `SIP: ${j.dokter.sip}`
+          : (masterDoc?.sip ? `SIP: ${masterDoc.sip}` : `ID: ${docId}`),
         hari: [j.hari_nama || `Hari ${j.hari_angka}`],
         hariAngka: j.hari_angka,
+        tanggalReferensi: j.tanggal_referensi || '',
         jam: `${jamStart} - ${jamEnd} WIB`,
         jamMulaiRaw: jamStart,
         jamSelesaiRaw: jamEnd,
         durasi: j.status !== 'aktif' ? 'Jadwal Nonaktif' : formatDurationText(j.jam_mulai, j.jam_selesai),
         kuotaTerpakai,
-        kuotaMaksimal: Number(j.kuota || 0),
+        sisaKuota,
+        kuotaMaksimal,
         rawStatus: j.status,
         status: statusLabel,
-        keteranganStatus: j.status !== 'aktif' ? 'Pendaftaran ditutup otomatis' : '',
+        keteranganCuti,
+        keteranganStatus: keteranganCuti || (j.status !== 'aktif' ? 'Pendaftaran ditutup otomatis' : ''),
       }
     })
   } catch (err) {
@@ -236,7 +257,7 @@ const openQuotaModal = (doc) => {
   selectedDoctor.value = doc
   tempQuota.value = doc.kuotaMaksimal
   tempStatus.value = doc.status === 'Aktif' ? 'Aktif' : 'Cuti Resmi'
-  tempCutiNote.value = doc.keteranganStatus || ''
+  tempCutiNote.value = doc.keteranganCuti || ''
   showQuotaModal.value = true
 }
 
@@ -268,9 +289,12 @@ const saveQuotaModal = async () => {
 
   isSavingQuota.value = true
   try {
-    const res = await api.put(`/admin/jadwal/${doc.jadwalId}`, {
+    const res = await adminApi.updateSchedule(doc.jadwalId, {
       kuota: Number(tempQuota.value),
       status: backendStatus,
+      keterangan_cuti: backendStatus === 'cuti'
+        ? (String(tempCutiNote.value || '').trim() || null)
+        : null,
     })
 
     showQuotaModal.value = false
@@ -292,52 +316,125 @@ const saveQuotaModal = async () => {
   }
 }
 
+// Pilihan Hari Praktik (1 = Senin .. 7 = Minggu) sesuai validasi backend
+const hariOptions = [
+  { value: 1, label: 'Senin' },
+  { value: 2, label: 'Selasa' },
+  { value: 3, label: 'Rabu' },
+  { value: 4, label: 'Kamis' },
+  { value: 5, label: 'Jumat' },
+  { value: 6, label: 'Sabtu' },
+  { value: 7, label: 'Minggu' },
+]
+
 // Modal Tambah Jadwal Baru
 const showAddModal = ref(false)
 const newSchedule = ref({
   nama: '',
   spesialis: '',
   sip: '',
-  hari: ['Senin'],
+  nip: '',
+  email: '',
+  hariAngka: (() => {
+    const d = new Date().getDay()
+    return d === 0 ? 7 : d
+  })(),
   jamMulai: '08:00',
   jamSelesai: '13:00',
   sesi: 'Pagi',
   kuotaMaksimal: 30
 })
 
-// Tambah Jadwal Baru -> POST /admin/jadwal
+const matchedExistingDoctor = computed(() => {
+  const inputName = String(newSchedule.value.nama || '').trim().toLowerCase()
+  if (!inputName) return null
+  return (
+    doctorMasterList.value.find((d) => d.nama.toLowerCase() === inputName) || null
+  )
+})
+
+const handleNewDoctorNameInput = () => {
+  const matched = matchedExistingDoctor.value
+  if (matched) {
+    if (matched.poliNama && matched.poliNama !== '-') {
+      newSchedule.value.spesialis = matched.poliNama
+    }
+    if (matched.sip && matched.sip !== '-') {
+      newSchedule.value.sip = matched.sip
+    }
+  }
+}
+
+// Tambah Dokter Baru (jika belum ada di master) via POST /admin/dokter lalu Tambah Jadwal via POST /admin/jadwal
 const submitNewSchedule = async () => {
   if (isSubmittingNew.value) return
 
-  if (!newSchedule.value.nama.trim()) {
+  const namaInput = newSchedule.value.nama.trim()
+  if (!namaInput) {
     triggerToast('Nama Belum Diisi', 'Harap pilih atau masukkan nama dokter terlebih dahulu!', 'Peringatan', 'warning')
     return
   }
 
-  // Cocokkan nama dokter dengan daftar dokter dari GET /booking/dokter untuk mendapatkan dokter_user_id
-  const inputName = newSchedule.value.nama.trim().toLowerCase()
-  const matchedDoc =
-    doctorMasterList.value.find((d) => d.nama.toLowerCase() === inputName) ||
-    doctorMasterList.value.find((d) => d.nama.toLowerCase().includes(inputName))
+  const hariAngka = Number(newSchedule.value.hariAngka)
+  if (!Number.isInteger(hariAngka) || hariAngka < 1 || hariAngka > 7) {
+    triggerToast('Hari Tidak Valid', 'Pilihan hari praktik harus berada pada rentang 1 (Senin) sampai 7 (Minggu).', 'Peringatan', 'warning')
+    return
+  }
 
-  if (!matchedDoc) {
+  const inputLower = namaInput.toLowerCase()
+  const matchedDoc =
+    doctorMasterList.value.find((d) => d.nama.toLowerCase() === inputLower) ||
+    doctorMasterList.value.find((d) => d.nama.toLowerCase().includes(inputLower))
+
+  if (!matchedDoc && !newSchedule.value.sip.trim()) {
     triggerToast(
-      'Dokter Tidak Ditemukan',
-      'Nama dokter harus sesuai dengan akun dokter yang terdaftar di sistem agar memiliki dokter_user_id yang valid.',
-      'Validasi Dokter',
+      'Nomor SIP Dokter Wajib Diisi',
+      'Untuk menambahkan akun dokter baru, harap isi Nomor SIP dan pilih Poliklinik tujuan.',
+      'Validasi Dokter Baru',
       'warning'
     )
     return
   }
 
-  const todayJsDay = new Date().getDay()
-  const defaultHari = todayJsDay === 0 ? 7 : todayJsDay
+  const selectedPoli = poliList.value.find((p) => p.nama === newSchedule.value.spesialis)
+  if (!matchedDoc && !selectedPoli?.id) {
+    triggerToast('Poliklinik Belum Dipilih', 'Harap pilih poliklinik tujuan untuk dokter baru.', 'Validasi Dokter Baru', 'warning')
+    return
+  }
 
   isSubmittingNew.value = true
   try {
-    const res = await api.post('/admin/jadwal', {
-      dokter_user_id: matchedDoc.id,
-      hari: defaultHari,
+    let targetDokterUserId = matchedDoc?.id || ''
+    let dokterLabel = matchedDoc?.nama || namaInput
+
+    if (!targetDokterUserId) {
+      const doctorPayload = {
+        nama: namaInput,
+        poli_id: selectedPoli.id,
+        sip: newSchedule.value.sip.trim(),
+        spesialisasi: selectedPoli.nama,
+        kuota_harian: Number(newSchedule.value.kuotaMaksimal) || 25,
+      }
+      if (newSchedule.value.nip.trim()) {
+        doctorPayload.nip = newSchedule.value.nip.trim()
+      }
+      if (newSchedule.value.email.trim()) {
+        doctorPayload.email = newSchedule.value.email.trim()
+      }
+
+      const docRes = await adminApi.createDoctor(doctorPayload)
+      const createdDoc = docRes.data?.data
+      targetDokterUserId = createdDoc?.dokter_user_id || ''
+      dokterLabel = createdDoc?.nama || dokterLabel
+
+      if (!targetDokterUserId) {
+        throw new Error('Server tidak mengembalikan dokter_user_id setelah membuat akun dokter.')
+      }
+    }
+
+    const res = await adminApi.createSchedule({
+      dokter_user_id: targetDokterUserId,
+      hari: hariAngka,
       jam_mulai: newSchedule.value.jamMulai,
       jam_selesai: newSchedule.value.jamSelesai,
       kuota: Number(newSchedule.value.kuotaMaksimal),
@@ -347,16 +444,18 @@ const submitNewSchedule = async () => {
     showAddModal.value = false
     newSchedule.value.nama = ''
     newSchedule.value.sip = ''
+    newSchedule.value.nip = ''
+    newSchedule.value.email = ''
     await fetchSchedules()
     triggerToast(
       'Jadwal Dokter Berhasil Ditambahkan!',
-      res.data?.message || `Berhasil menambahkan jadwal dokter (${matchedDoc.nama}).`,
+      res.data?.message || `Berhasil menambahkan jadwal dokter (${dokterLabel}).`,
       'Jadwal Ditambahkan'
     )
   } catch (err) {
     triggerToast(
       'Gagal Menambah Jadwal',
-      extractApiError(err, 'Tidak dapat menambahkan jadwal praktik dokter.'),
+      extractApiError(err, 'Tidak dapat menambahkan dokter atau jadwal praktik dokter.'),
       'Error',
       'warning'
     )
@@ -885,7 +984,7 @@ const confirmLogout = async () => {
                           PENUH
                         </span>
                         <span v-else class="text-[#7E7379] font-medium">
-                          Sisa {{ row.kuotaMaksimal - row.kuotaTerpakai }} Slot
+                          Sisa {{ row.sisaKuota }} Slot
                         </span>
                       </div>
 
@@ -1130,13 +1229,17 @@ const confirmLogout = async () => {
               type="text"
               list="dokter-master-options"
               v-model="newSchedule.nama"
-              placeholder="Pilih atau ketik nama dokter terdaftar"
+              @input="handleNewDoctorNameInput"
+              placeholder="Pilih dokter terdaftar atau ketik nama dokter baru"
               required
               class="w-full bg-[#FFF7FA] border border-[#F2CEDD] rounded-[10px] px-3.5 py-2 text-[13px] outline-none"
             />
             <datalist id="dokter-master-options">
               <option v-for="d in doctorMasterList" :key="d.id" :value="d.nama">{{ d.poliNama }}</option>
             </datalist>
+            <span v-if="newSchedule.nama.trim() && !matchedExistingDoctor" class="text-[11px] text-[#6D314F] font-semibold mt-1 block">
+              Dokter baru akan didaftarkan otomatis via POST /api/admin/dokter sebelum menyimpan jadwal.
+            </span>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
@@ -1157,11 +1260,36 @@ const confirmLogout = async () => {
               </div>
             </div>
             <div>
-              <label class="font-bold text-[#1F1A1D] block mb-1">Nomor SIP Dokter</label>
+              <label class="font-bold text-[#1F1A1D] block mb-1">
+                Nomor SIP Dokter <span v-if="!matchedExistingDoctor" class="text-[#BE123C]">*</span>
+              </label>
               <input
                 type="text"
                 v-model="newSchedule.sip"
+                :required="!matchedExistingDoctor"
                 placeholder="SIP: 446/SIP.D/2024/..."
+                class="w-full bg-[#FFF7FA] border border-[#F2CEDD] rounded-[10px] px-3.5 py-2 text-[13px] outline-none"
+              />
+            </div>
+          </div>
+
+          <div v-if="!matchedExistingDoctor" class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="font-bold text-[#1F1A1D] block mb-1">NIP Dokter (Opsional)</label>
+              <input
+                type="text"
+                v-model="newSchedule.nip"
+                maxlength="30"
+                placeholder="Contoh: 198805122026011002"
+                class="w-full bg-[#FFF7FA] border border-[#F2CEDD] rounded-[10px] px-3.5 py-2 text-[13px] outline-none"
+              />
+            </div>
+            <div>
+              <label class="font-bold text-[#1F1A1D] block mb-1">Email Dokter (Opsional)</label>
+              <input
+                type="email"
+                v-model="newSchedule.email"
+                placeholder="dokter@kliniku.id"
                 class="w-full bg-[#FFF7FA] border border-[#F2CEDD] rounded-[10px] px-3.5 py-2 text-[13px] outline-none"
               />
             </div>
@@ -1185,16 +1313,16 @@ const confirmLogout = async () => {
               />
             </div>
             <div>
-              <label class="font-bold text-[#1F1A1D] block mb-1">Sesi Praktik</label>
+              <label class="font-bold text-[#1F1A1D] block mb-1">Hari Praktik (1–7) *</label>
               <div class="relative flex items-center">
                 <select
-                  v-model="newSchedule.sesi"
+                  v-model.number="newSchedule.hariAngka"
+                  required
                   class="w-full appearance-none bg-[#FFF7FA] border border-[#F2CEDD] rounded-[10px] pl-3 pr-8 py-2 text-[13px] outline-none cursor-pointer"
                 >
-                  <option value="Pagi">Pagi</option>
-                  <option value="Siang">Siang</option>
-                  <option value="Sore">Sore</option>
-                  <option value="Malam">Malam</option>
+                  <option v-for="h in hariOptions" :key="h.value" :value="h.value">
+                    {{ h.value }} - {{ h.label }}
+                  </option>
                 </select>
                 <div class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center text-[#6D314F]">
                   <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

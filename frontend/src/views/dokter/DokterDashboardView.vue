@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import api from '@/services/api'
+import api, { dokterApi } from '@/services/api'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
 const router = useRouter()
@@ -80,9 +80,11 @@ const fetchDoctorProfile = async () => {
         dokterUserId: me.user_id || '',
         nama: me.user_nama || 'Dokter',
         spesialis: me.profile?.poli || me.profile?.spesialisasi || 'Poliklinik KLINIKU',
-        shift: me.profile?.spesialisasi
-          ? `${me.profile.spesialisasi} • SIP: ${me.profile?.sip || '-'}`
-          : 'Jadwal Poliklinik Hari Ini',
+        shift:
+          me.profile?.shift ||
+          (me.profile?.spesialisasi
+            ? `${me.profile.spesialisasi} • SIP: ${me.profile?.sip || '-'}`
+            : 'Jadwal Poliklinik Hari Ini'),
       }
     }
   } catch (err) {
@@ -94,7 +96,7 @@ const fetchDoctorProfile = async () => {
 const fetchDoctorQueue = async () => {
   isLoadingQueue.value = true
   try {
-    const res = await api.get('/dokter/antrean-hari-ini')
+    const res = await dokterApi.getTodayQueue()
     const payload = res.data?.data || {}
 
     if (payload.dokter) {
@@ -103,12 +105,36 @@ const fetchDoctorQueue = async () => {
         dokterUserId: payload.dokter.dokter_user_id || doctorInfo.value.dokterUserId,
         nama: payload.dokter.nama || doctorInfo.value.nama,
         spesialis: payload.dokter.poli || payload.dokter.spesialisasi || doctorInfo.value.spesialis,
+        shift: payload.dokter.shift || payload.shift || doctorInfo.value.shift,
       }
     }
 
     const rawAntreans = Array.isArray(payload.antrean) ? payload.antrean : []
     queueList.value = rawAntreans.map((a) => {
       const statusLabel = mapQueueStatusLabel(a.antrean_status)
+      const totalRiwayatRaw = a.total_riwayat ?? a.pasien?.total_riwayat
+      const totalRiwayatNum =
+        typeof totalRiwayatRaw === 'number'
+          ? totalRiwayatRaw
+          : totalRiwayatRaw !== undefined && totalRiwayatRaw !== null && totalRiwayatRaw !== '' && !Number.isNaN(Number(totalRiwayatRaw))
+            ? Number(totalRiwayatRaw)
+            : null
+
+      let riwayatLabel = a.antrean_status === 'selesai' ? 'Tersimpan & Terenkripsi' : 'Tersedia (AES-256)'
+      if (totalRiwayatNum !== null) {
+        if (a.antrean_status === 'selesai') {
+          riwayatLabel =
+            totalRiwayatNum > 0
+              ? `Tersimpan & Terenkripsi • ${totalRiwayatNum}`
+              : 'Tersimpan & Terenkripsi'
+        } else {
+          riwayatLabel =
+            totalRiwayatNum > 0
+              ? `Tersedia (AES-256 • ${totalRiwayatNum})`
+              : 'Rekam Medis Perdana'
+        }
+      }
+
       return {
         id: a.antrean_id,
         noAntrean: a.antrean_nomor || '-',
@@ -120,11 +146,15 @@ const fetchDoctorQueue = async () => {
         nik: a.pasien?.nik || '-',
         golDarah: a.pasien?.gol_darah || '',
         alergiObat: a.pasien?.alergi_obat || '',
-        kategori: a.antrean_jenis === 'walkin' ? 'Walk-in' : 'Online',
+        kategori:
+          a.kategori ||
+          a.pasien?.kategori ||
+          (a.antrean_jenis === 'walkin' ? 'Walk-in' : 'Online'),
+        totalRiwayat: totalRiwayatNum,
         checkIn: a.waktu_checkin ? `${String(a.waktu_checkin).slice(0, 5)} WIB` : '-',
         rawStatus: a.antrean_status,
         status: statusLabel,
-        riwayatMedis: a.antrean_status === 'selesai' ? 'Tersimpan & Terenkripsi' : 'Tersedia (AES-256)',
+        riwayatMedis: riwayatLabel,
         keluhanAwal: a.catatan_keluhan_awal || 'Belum ada catatan keluhan awal.',
       }
     })
@@ -228,9 +258,26 @@ const removeResep = (index) => {
   }
 }
 
-// Buka Modal Pemeriksaan & Muat Riwayat Medis Pasien dari API
+// Buka Modal Pemeriksaan, tandai sedang_diperiksa (POST /dokter/antrean/{id}/layani), & Muat Riwayat Medis Pasien
 const startExamination = async (patient) => {
   if (!patient || !patient.id) return
+
+  if (patient.rawStatus && !['sedang_diperiksa', 'selesai', 'batal'].includes(patient.rawStatus)) {
+    try {
+      const layaniRes = await dokterApi.startQueueExamination(patient.id)
+      const nextStatus = layaniRes.data?.data?.antrean_status || 'sedang_diperiksa'
+      patient.rawStatus = nextStatus
+      patient.status = mapQueueStatusLabel(nextStatus)
+    } catch (err) {
+      triggerToast(
+        'Tidak Dapat Memulai Pemeriksaan',
+        extractApiError(err, 'Gagal memperbarui status antrean menjadi sedang diperiksa.'),
+        'Error',
+        'warning'
+      )
+      return
+    }
+  }
 
   currentExamPatient.value = patient
   examErrorMessage.value = ''
@@ -255,7 +302,7 @@ const startExamination = async (patient) => {
   if (patient.pasienUserId) {
     isLoadingHistory.value = true
     try {
-      const res = await api.get(`/dokter/pasien/${patient.pasienUserId}/rekam-medis`)
+      const res = await dokterApi.getPatientHistory(patient.pasienUserId)
       const data = res.data?.data || {}
       if (data.pasien) {
         patientAllergyInfo.value = data.pasien.alergi_obat || patientAllergyInfo.value
@@ -339,13 +386,14 @@ const finishExamination = async () => {
   const patientTicket = currentExamPatient.value.noAntrean || ''
 
   try {
-    const res = await api.post('/dokter/rekam-medis', {
+    const res = await dokterApi.saveMedicalRecord({
       antrean_id: currentExamPatient.value.id,
       keluhan: currentExamPatient.value.keluhanAwal || 'Pemeriksaan poliklinik',
       diagnosa: diagnosaEntries.join('\n'),
       tanda_vital: tandaVitalText || '-',
       tindakan: tindakanEntries.length > 0 ? tindakanEntries.join('\n') : '-',
       resep_obat: resepEntries.length > 0 ? resepEntries.join('\n') : '-',
+      catatan_dokter: String(examForm.value.catatan || '').trim() || null,
     })
 
     isExamModalOpen.value = false
@@ -770,9 +818,12 @@ const confirmLogout = async () => {
                   <span class="text-[10.5px] font-bold text-[#6D314F] uppercase tracking-wide block mb-1">Riwayat Medis Terdahulu (AES-256)</span>
                   <p v-if="isLoadingHistory" class="text-[11.5px] text-[#7E7379] m-0">Memuat riwayat medis pasien...</p>
                   <p v-else-if="patientHistoryRecords.length === 0" class="text-[11.5px] text-[#7E7379] m-0 italic">Belum ada riwayat kunjungan terdahulu.</p>
-                  <div v-else class="flex flex-col gap-1 max-h-24 overflow-y-auto">
+                  <div v-else class="flex flex-col gap-1.5 max-h-28 overflow-y-auto">
                     <div v-for="hist in patientHistoryRecords.slice(0, 3)" :key="hist.rekam_medis_id" class="text-[11.5px] text-[#2D2428]">
                       <strong>{{ hist.tanggal }}</strong> ({{ hist.poli_nama || '-' }}) — {{ hist.diagnosa }}
+                      <span v-if="hist.catatan_dokter" class="block text-[11px] text-[#55464D] italic pl-2">
+                        Catatan dokter: "{{ hist.catatan_dokter }}"
+                      </span>
                     </div>
                   </div>
                 </div>

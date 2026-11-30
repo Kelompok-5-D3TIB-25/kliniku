@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import api from '@/services/api'
+import api, { loketApi } from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
@@ -410,21 +410,21 @@ const panggilUlangRow = async (item) => {
   }
 }
 
-// Aksi Layani Pasien (Ubah status menjadi sedang_diperiksa) -> POST /loket/antrean/{id}/layani
+// Aksi Tandai Antrean Selesai dari Loket -> POST /loket/antrean/{id}/selesai
 const selesaikanPelayanan = async (patient) => {
   if (!patient || isActionLoading.value) return
   isActionLoading.value = true
 
   try {
-    const res = await api.post(`/loket/antrean/${patient.id}/layani`)
+    const res = await loketApi.completeQueue(patient.id)
     await fetchDashboardData()
     triggerToast(
-      'Pasien Masuk Ruang Periksa',
-      res.data?.message || `Antrean ${patient.noTiket} (${patient.nama}) sedang dalam pemeriksaan dokter.`,
-      'Sedang Diperiksa'
+      'Pelayanan Antrean Selesai',
+      res.data?.message || `Antrean ${patient.noTiket} (${patient.nama}) telah ditandai selesai.`,
+      'Selesai'
     )
   } catch (err) {
-    triggerToast('Gagal Memperbarui Status', extractApiError(err, 'Gagal memperbarui status layanan antrean.'), 'Error', 'warning')
+    triggerToast('Gagal Menandai Selesai', extractApiError(err, 'Gagal memperbarui status antrean menjadi selesai.'), 'Error', 'warning')
   } finally {
     isActionLoading.value = false
   }
@@ -1350,19 +1350,37 @@ onUnmounted(() => {
                       <span>Panggil Ulang</span>
                     </button>
 
-                    <!-- Aksi 3: Detail (Jika status Selesai / Sedang Diperiksa) -->
-                    <button
+                    <!-- Aksi 3: Detail atau Selesai (Jika status Selesai / Sedang Diperiksa) -->
+                    <div
                       v-else-if="row.rawStatus === 'selesai' || row.rawStatus === 'sedang_diperiksa'"
-                      type="button"
-                      @click="lihatDetail(row)"
-                      class="bg-transparent hover:bg-[#FFF0F5] text-[#7E7379] hover:text-[#6D314F] font-semibold text-[12px] px-3 py-1 rounded-[8px] inline-flex items-center gap-1 transition-all cursor-pointer border border-transparent hover:border-[#F2CEDD]"
+                      class="inline-flex items-center gap-1.5"
                     >
-                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                        <circle cx="12" cy="12" r="3" />
-                      </svg>
-                      <span>Detail</span>
-                    </button>
+                      <button
+                        v-if="row.rawStatus === 'sedang_diperiksa'"
+                        type="button"
+                        :disabled="isActionLoading"
+                        @click="selesaikanPelayanan(row)"
+                        class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[12px] px-2.5 py-1.5 rounded-[8px] inline-flex items-center gap-1 transition-all cursor-pointer shadow-2xs disabled:opacity-60"
+                        title="Tandai pasien ini telah selesai dilayani"
+                      >
+                        <svg class="w-3.5 h-3.5 text-emerald-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                        <span>Selesai</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        @click="lihatDetail(row)"
+                        class="bg-transparent hover:bg-[#FFF0F5] text-[#7E7379] hover:text-[#6D314F] font-semibold text-[12px] px-3 py-1 rounded-[8px] inline-flex items-center gap-1 transition-all cursor-pointer border border-transparent hover:border-[#F2CEDD]"
+                      >
+                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                        <span>Detail</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
 

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
-import api from '@/services/api'
+import api, { loketApi } from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
@@ -37,6 +37,8 @@ const walkinForm = ref({
 
 // State Pasien Walk-in yang Terdaftar
 const registeredPatient = ref({
+  antreanId: null,
+  kodeBooking: '-',
   noAntreanPoli: '-',
   poli: '-',
   lokasi: '-',
@@ -48,6 +50,8 @@ const registeredPatient = ref({
   jadwal: '-',
   email: '-',
   telepon: '-',
+  keluhan: '-',
+  kategoriPasien: '-',
   waktuPendaftaran: '-'
 })
 
@@ -80,7 +84,7 @@ const extractApiError = (err, fallback) => {
   return data?.message || fallback
 }
 
-// Cek NIK via POST /check-nik saat mencapai 16 digit
+// Cari Pasien Lama via GET /loket/pasien/cari?nik=... atau cek NIK baru via POST /check-nik saat 16 digit
 const handleNikInput = async (event) => {
   const numericOnly = event.target.value.replace(/\D/g, '').slice(0, 16)
   walkinForm.value.nik = numericOnly
@@ -89,7 +93,28 @@ const handleNikInput = async (event) => {
   walkinForm.value.nikCheckMessage = ''
 
   if (numericOnly.length === 16) {
-    // Cek terlebih dahulu apakah pasien ada di daftar antrean hari ini untuk mendapatkan user_id
+    try {
+      const cariRes = await loketApi.findPatientByNik(numericOnly)
+      const matched = cariRes.data?.data
+      if (matched && (matched.pasien_user_id || matched.user_id)) {
+        walkinForm.value.matchedPasienUserId = matched.pasien_user_id || matched.user_id
+        if (matched.nama) {
+          walkinForm.value.nama = matched.nama
+        }
+        if (matched.nowa) {
+          walkinForm.value.telepon = matched.nowa
+        }
+        walkinForm.value.nikCheckMessage = `Pasien lama ditemukan: ${matched.nama || '-'} (No. RM: ${matched.norm || '-'}). Siap didaftarkan walk-in.`
+        return
+      }
+    } catch (err) {
+      if (err?.response?.status !== 404) {
+        walkinForm.value.nikCheckMessage = extractApiError(err, 'Gagal mencari data NIK pasien.')
+        return
+      }
+    }
+
+    // Fallback ke antrean hari ini jika sudah ada di memori
     const todayMatch = existingTodayPatients.value.find((p) => p.nik === numericOnly)
     if (todayMatch?.userId) {
       walkinForm.value.matchedPasienUserId = todayMatch.userId
@@ -100,18 +125,14 @@ const handleNikInput = async (event) => {
       return
     }
 
+    // Jika 404 pada pencarian pasien lama, validasi NIK untuk registrasi pasien baru
     try {
       const res = await api.post('/check-nik', { nik: numericOnly })
       if (res.data?.available) {
         walkinForm.value.nikCheckMessage = 'NIK valid dan siap didaftarkan sebagai pasien baru.'
       }
     } catch (err) {
-      if (err?.response?.status === 409) {
-        walkinForm.value.nikCheckMessage =
-          'NIK sudah terdaftar di sistem (Pasien Lama). Catatan: endpoint walk-in memerlukan pasien_user_id jika bukan pasien baru.'
-      } else {
-        walkinForm.value.nikCheckMessage = extractApiError(err, 'Format NIK tidak valid.')
-      }
+      walkinForm.value.nikCheckMessage = extractApiError(err, 'Format NIK tidak valid.')
     }
   }
 }
@@ -168,18 +189,25 @@ const fetchInitialData = async () => {
       .find((a) => a.antrean_jenis === 'walkin')
 
     if (latestWalkin) {
+      const jadwalText = latestWalkin.jadwal?.jam_mulai
+        ? `${String(latestWalkin.jadwal.jam_mulai).slice(0, 5)} - ${String(latestWalkin.jadwal.jam_selesai || '').slice(0, 5)} WIB (Walk-in)`
+        : 'Hari ini (Walk-in Langsung)'
       registeredPatient.value = {
+        antreanId: latestWalkin.antrean_id || null,
+        kodeBooking: latestWalkin.antrean_qr_code || '-',
         noAntreanPoli: latestWalkin.antrean_nomor || '-',
         poli: latestWalkin.poli?.poli_nama || '-',
-        lokasi: latestWalkin.poli?.poli_nama || 'Ruang Tunggu Poliklinik',
+        lokasi: latestWalkin.lokasi || latestWalkin.poli?.lokasi || latestWalkin.poli?.poli_nama || 'Ruang Tunggu Poliklinik',
         namaLengkap: latestWalkin.pasien?.nama || '-',
         noRm: latestWalkin.pasien?.norm || '-',
         nik: latestWalkin.pasien?.nik || '-',
-        spesialis: latestWalkin.poli?.poli_nama || '-',
+        spesialis: latestWalkin.dokter?.spesialisasi || latestWalkin.poli?.poli_nama || '-',
         dokter: latestWalkin.dokter?.nama || '-',
-        jadwal: 'Hari ini (Walk-in Langsung)',
-        email: '-',
-        telepon: '-',
+        jadwal: jadwalText,
+        email: latestWalkin.pasien?.email || '-',
+        telepon: latestWalkin.pasien?.nowa || '-',
+        keluhan: latestWalkin.catatan_keluhan_awal || latestWalkin.catatan || '-',
+        kategoriPasien: latestWalkin.kategori || 'Walk-in',
         waktuPendaftaran: latestWalkin.waktu_checkin
           ? `${String(latestWalkin.waktu_checkin).slice(0, 5)} WIB`
           : 'Hari Ini',
@@ -252,23 +280,32 @@ const submitWalkin = async () => {
       payload.nowa = walkinForm.value.telepon.replace(/\D/g, '')
     }
 
-    const res = await api.post('/loket/pendaftaran-walkin', payload)
+    const isExistingPatient = Boolean(walkinForm.value.matchedPasienUserId)
+    const res = await loketApi.registerWalkin(payload)
     const resData = res.data?.data || {}
 
+    const jadwalText = resData.jadwal?.jam_mulai
+      ? `${String(resData.jadwal.jam_mulai).slice(0, 5)} - ${String(resData.jadwal.jam_selesai || '').slice(0, 5)} WIB (Walk-in)`
+      : 'Hari ini (Walk-in Langsung)'
+
     registeredPatient.value = {
+      antreanId: resData.antrean_id || null,
+      kodeBooking: resData.antrean_qr_code || resData.kode_booking || '-',
       noAntreanPoli: resData.antrean_nomor || '-',
       poli: resData.poli?.poli_nama || '-',
-      lokasi: resData.poli?.poli_nama || 'Ruang Tunggu Poliklinik',
+      lokasi: resData.lokasi || resData.poli?.lokasi || resData.poli?.poli_nama || 'Ruang Tunggu Poliklinik',
       namaLengkap: resData.pasien?.nama || walkinForm.value.nama.trim(),
       noRm: resData.pasien?.norm || '-',
-      nik: walkinForm.value.nik.trim(),
-      spesialis: resData.poli?.poli_nama || '-',
+      nik: resData.pasien?.nik || walkinForm.value.nik.trim(),
+      spesialis: resData.dokter?.spesialisasi || resData.poli?.poli_nama || '-',
       dokter: resData.dokter?.nama || '-',
-      jadwal: 'Hari ini (Walk-in Langsung)',
-      email: '-',
-      telepon: walkinForm.value.telepon.trim() || '-',
+      jadwal: jadwalText,
+      email: resData.pasien?.email || '-',
+      telepon: resData.pasien?.nowa || walkinForm.value.telepon.trim() || '-',
+      keluhan: resData.catatan || resData.keluhan || walkinForm.value.keluhan.trim() || '-',
+      kategoriPasien: resData.kategori_pasien || (isExistingPatient ? 'Pasien Lama' : 'Pasien Baru'),
       waktuPendaftaran: resData.waktu_cetak
-        ? `${String(resData.waktu_cetak).slice(11, 16)} WIB`
+        ? `${String(resData.waktu_cetak).slice(11, 16) || String(resData.waktu_cetak).slice(0, 5)} WIB`
         : new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
     }
     hasRegistered.value = true
@@ -710,6 +747,9 @@ const confirmLogout = async () => {
                 <div>
                   <span class="text-[#7E7379] text-[11px] block">Nama Lengkap Pasien</span>
                   <strong class="text-[#1F1A1D] font-extrabold text-[13.5px]">{{ registeredPatient.namaLengkap }}</strong>
+                  <span v-if="registeredPatient.kategoriPasien && registeredPatient.kategoriPasien !== '-'" class="block text-[11px] text-[#6D314F] font-semibold mt-0.5">
+                    {{ registeredPatient.kategoriPasien }}
+                  </span>
                 </div>
                 <div>
                   <span class="text-[#7E7379] text-[11px] block">Poliklinik &amp; Dokter</span>
@@ -723,10 +763,16 @@ const confirmLogout = async () => {
                 <div>
                   <span class="text-[#7E7379] text-[11px] block">Nomor Rekam Medis (No. RM)</span>
                   <strong class="text-[#1F1A1D] font-extrabold font-mono text-[13.5px]">{{ registeredPatient.noRm }}</strong>
+                  <span v-if="registeredPatient.kodeBooking && registeredPatient.kodeBooking !== '-'" class="block text-[11px] text-[#7E7379] font-mono mt-0.5">
+                    Kode: {{ registeredPatient.kodeBooking }}
+                  </span>
                 </div>
                 <div>
                   <span class="text-[#7E7379] text-[11px] block">Jadwal &amp; Sesi Praktik</span>
                   <strong class="text-[#1F1A1D] font-bold">{{ registeredPatient.jadwal }}</strong>
+                  <span v-if="registeredPatient.keluhan && registeredPatient.keluhan !== '-'" class="block text-[11px] text-[#55464D] mt-0.5">
+                    Keluhan: {{ registeredPatient.keluhan }}
+                  </span>
                 </div>
               </div>
 
@@ -744,6 +790,9 @@ const confirmLogout = async () => {
                     </svg>
                     <span class="truncate font-medium">{{ registeredPatient.telepon }}</span>
                   </div>
+                  <span v-if="registeredPatient.email && registeredPatient.email !== '-'" class="block text-[11px] text-[#7E7379] truncate mt-0.5">
+                    {{ registeredPatient.email }}
+                  </span>
                 </div>
               </div>
             </div>
