@@ -19,7 +19,7 @@ setelah itu
 ```
 sudo chmod -R 777 .
 docker compose exec app php artisan key:generate
-docker compose exec app php artisan migrate:fresh
+docker compose exec app php artisan migrate:fresh --seed
 ```
 
 kemudian buka `localhost:8080` (bukan `8000`)
