@@ -34,10 +34,10 @@ class AppServiceProvider extends ServiceProvider
             });
         });
 
-        // 2. Login Rate Limiter (5 attempts per minute per NIK + IP)
+        // 2. Login Rate Limiter (5 attempts per minute per NIK/Email + IP)
         RateLimiter::for('login', function (Request $request) {
-            $nik = trim((string) $request->input('nik', ''));
-            $key = Str::transliterate(Str::lower($nik)) . '|' . $request->ip();
+            $loginId = trim((string) ($request->input('identifier') ?? $request->input('email') ?? $request->input('nik', '')));
+            $key = Str::transliterate(Str::lower($loginId)) . '|' . $request->ip();
             return Limit::perMinute(5)->by($key)->response(function (Request $request, array $headers) {
                 return response()->json([
                     'success' => false,

@@ -98,7 +98,7 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 | **US-01** | Registrasi Pasien Baru | `POST` | `/register`, `/auth/register` | Publik (`throttle:api`) |
 | **US-01** | Cek Validitas & Ketersediaan NIK | `GET\|POST` | `/check-nik` | Publik (`throttle:api`) |
 | **US-01** | Master Data Poliklinik | `GET` | `/polis` | Publik (`throttle:api`) |
-| **US-01** | Login + reCAPTCHA v2 + Kirim Email OTP | `POST` | `/login`, `/auth/login` | Publik (`throttle:login`) |
+| **US-01** | Login Pasien (NIK) & Admin/Dokter (Email) + reCAPTCHA v2 | `POST` | `/login`, `/auth/login` | Publik (`throttle:login`) |
 | **US-01** | Verifikasi Email OTP 6-Digit & Terbit JWT | `GET\|POST` | `/verify-otp`, `/auth/verify-otp` | Publik (`throttle:otp`) |
 | **US-01** | Kirim Ulang Kode OTP Email | `POST` | `/resend-otp`, `/auth/resend-otp` | Publik (`throttle:otp_resend`) |
 | **US-01** | Ambil Profil Pengguna Login | `GET` | `/me`, `/auth/me` | `jwt.auth` |
@@ -237,17 +237,36 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 }
 ```
 
-#### 3.1.4 Login Pasien (reCAPTCHA v2 + Kirim OTP Email)
+#### 3.1.4 Login Pengguna (Pasien via NIK, Admin/Dokter via Email + reCAPTCHA v2 + Kirim OTP)
 - **Endpoint**: `POST /api/v1/login` *(alias: `/api/login`, `/api/auth/login`)*
-- **Throttle**: Maks. 5 percobaan per menit per IP.
-- **Payload Request**:
+- **Throttle**: Maks. 5 percobaan per menit per kredensial + IP.
+- **Aturan Identitas Login per Peran (Role)**:
+  - **Pasien (`pasien`)**: **Wajib login menggunakan `nik` (16 digit)**. Mencoba login pasien menggunakan email akan ditolak (`422`).
+  - **Dokter (`dokter`) & Admin Loket (`staf`)**: **Wajib login menggunakan `email`**. Mencoba login dokter/admin menggunakan NIK akan ditolak (`422`).
+  - Backend juga menerima parameter alternatif `identifier` (atau input email di field `nik`) dan memisahkan otomatis apakah input merupakan alamat email atau 16-digit NIK.
+- **Payload Request (Login Pasien via NIK)**:
 ```json
 {
   "nik": "3372020912254658",
-  "password": "Password123!",
+  "password": "Pasien123!",
   "recaptcha_token": "03AFcWeA..."
 }
 ```
+- **Payload Request (Login Dokter / Admin via Email)**:
+```json
+{
+  "email": "rinawijayanti771@gmail.com",
+  "password": "Admin123!",
+  "recaptcha_token": "03AFcWeA..."
+}
+```
+- **Daftar Akun Bawaan Seeder (Siap Uji SMTP OTP)**:
+  | Peran | Nama | Kredensial Login | Kata Sandi Default | Email Penerima OTP |
+  | :--- | :--- | :--- | :--- | :--- |
+  | `pasien` | Yusuf Hidayat (`USR-PAS-0001`) | NIK `3372020912254658` | `Pasien123!` | `lintarkertapati@student.uns.ac.id` |
+  | `dokter` | drg. Siti Nurhaliza (`USR-DOC-002`) | Email `sitinurhaliza4523@gmail.com` | `Dokter123!` | `sitinurhaliza4523@gmail.com` |
+  | `dokter` | dr. Ratna Kartika, Sp.OG (`USR-DOC-004`) | Email `ratnakartika134@gmail.com` | `Dokter123!` | `ratnakartika134@gmail.com` |
+  | `staf` | Rina Wijayanti, A.Md.RMIK (`USR-ADM-001`) | Email `rinawijayanti771@gmail.com` | `Admin123!` | `rinawijayanti771@gmail.com` |
 - **Response Berhasil (`200 OK`)**:
 ```json
 {
@@ -261,6 +280,16 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
     "masked_email": "l***i@student.uns.ac.id",
     "expires_in": 300,
     "action_guide": "Buka kotak masuk atau folder spam email l***i@student.uns.ac.id, salin 6 digit kode OTP, lalu verifikasi pada endpoint /api/v1/verify-otp."
+  }
+}
+```
+- **Response Error Salah Metode Login (`422 Unprocessable Entity`)**:
+```json
+{
+  "success": false,
+  "message": "Akun dokter dan admin wajib login menggunakan alamat email, bukan NIK.",
+  "errors": {
+    "nik": ["Akun dokter dan admin wajib login menggunakan alamat email."]
   }
 }
 ```

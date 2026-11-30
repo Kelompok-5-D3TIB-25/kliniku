@@ -23,7 +23,7 @@ class StafSeeder extends Seeder
                 'user_nama' => 'Rina Wijayanti, A.Md.RMIK',
                 'user_nik' => '3372045508950001',
                 'user_nowa' => '081334567801',
-                'user_email' => 'rina.admin@kliniku.id',
+                'user_email' => 'rinawijayanti771@gmail.com',
                 'user_password' => $password,
                 'user_status' => 'aktif',
                 'user_createdat' => $now,
