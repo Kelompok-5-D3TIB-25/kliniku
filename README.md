@@ -7,6 +7,7 @@ git config core.fileMode false
 sudo chmod -R 777 .
 ```
 Setelah ini :
+
 Backend :
 ```
 cd backend
@@ -24,3 +25,13 @@ docker compose exec app php artisan migrate:fresh --seed
 
 kemudian buka `localhost:8080` (bukan `8000`)
 nek wis njedul laravel 13 berarti uwis kudune
+
+Frontend :
+```
+cd frontend
+npm install vite
+npm run dev
+```
+
+kemudian buka `localhost:5173`
+nah frontend nya ini
