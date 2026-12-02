@@ -12,8 +12,17 @@ const password = ref('')
 const showPassword = ref(false)
 const errorMessage = ref('')
 const isSubmitting = ref(false)
+const logoSrc = ref(logoKliniku)
 const logoLoadError = ref(false)
 const showRegisterCompletedToast = ref(false)
+
+const handleLogoError = () => {
+  if (logoSrc.value !== '/logo-kliniku.png') {
+    logoSrc.value = '/logo-kliniku.png'
+    return
+  }
+  logoLoadError.value = true
+}
 
 // State Google reCAPTCHA v2
 const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY || '6LfEiisuAAAAAM1dgo05Kv4IqPwYUF5NTWbDUN9V'
@@ -98,9 +107,9 @@ onUnmounted(() => {
   }
 })
 
-// Handle input NIK/NIP: hanya menerima angka dan maksimal 30 digit
+// Handle input NIK: hanya menerima angka dan maksimal 16 digit
 const handleNikInput = (event) => {
-  const numericOnly = event.target.value.replace(/\D/g, '').slice(0, 30)
+  const numericOnly = event.target.value.replace(/\D/g, '').slice(0, 16)
   nik.value = numericOnly
   event.target.value = numericOnly
 
@@ -150,7 +159,12 @@ const handleSubmit = async () => {
   if (isSubmitting.value) return
 
   if (!nik.value || !password.value) {
-    errorMessage.value = 'NIK/NIP dan kata sandi wajib diisi!'
+    errorMessage.value = 'NIK dan kata sandi wajib diisi!'
+    return
+  }
+
+  if (nik.value.length !== 16) {
+    errorMessage.value = 'NIK harus terdiri dari 16 digit angka.'
     return
   }
 
@@ -205,6 +219,7 @@ const handleSubmit = async () => {
             masked_email: resData?.masked_email || '',
             expires_in: resData?.expires_in || 300,
             preview_otp: resData?.preview_otp || '',
+            login_origin: '/login',
           })
         )
       } catch (e) {
@@ -220,7 +235,7 @@ const handleSubmit = async () => {
 
     errorMessage.value = payload?.message || 'Respon server tidak dikenali.'
   } catch (err) {
-    errorMessage.value = extractApiError(err, 'Login gagal. Periksa kembali NIK/NIP dan kata sandi Anda.')
+    errorMessage.value = extractApiError(err, 'Login gagal. Periksa kembali NIK dan kata sandi Anda.')
     resetRecaptchaWidget()
   } finally {
     isSubmitting.value = false
@@ -282,10 +297,10 @@ const handleForgotPassword = () => {
         <!-- Logo Image dari assets -->
         <img
           v-if="!logoLoadError"
-          :src="logoKliniku"
+          :src="logoSrc"
           alt="Logo KLINIKU"
           class="w-[120px] max-w-[130px] h-auto object-contain block"
-          @error="logoLoadError = true"
+          @error="handleLogoError"
         />
 
         <!-- Fallback SVG jika file logo tidak ditemukan / gagal dimuat -->
@@ -330,7 +345,7 @@ const handleForgotPassword = () => {
 
         <h1 class="text-[#6D314F] text-[26px] font-extrabold leading-[1.25] mb-[10px] tracking-[-0.3px] max-[360px]:text-[22px]">Selamat Datang Kembali</h1>
         <p class="text-[#2D2428] text-[13.5px] leading-[1.5] max-w-[320px] m-0">
-          Masuk dengan NIK/NIP dan kata sandi untuk mengakses antrean &amp; rekam medis Anda.
+          Masuk dengan NIK dan kata sandi untuk mengakses antrean &amp; rekam medis Anda.
         </p>
       </section>
 
@@ -362,6 +377,22 @@ const handleForgotPassword = () => {
 
       <!-- 4. Kartu Form Login -->
       <div class="bg-white rounded-[18px] shadow-[0_4px_20px_rgba(109,49,79,0.05),0_1px_3px_rgba(0,0,0,0.03)] p-6 w-full box-border mb-[18px] max-[360px]:p-[18px]">
+        <!-- Aksi Pilihan Role Login -->
+        <div class="grid grid-cols-2 gap-1.5 bg-[#FCE3EE] p-1 rounded-[12px] mb-[20px]">
+          <RouterLink
+            to="/login"
+            class="py-2.5 px-2 rounded-[9px] text-[12px] font-bold text-center no-underline bg-[#6D314F] text-white shadow-xs transition-all duration-150"
+          >
+            Login sebagai Pasien
+          </RouterLink>
+          <RouterLink
+            to="/login/admin-dokter"
+            class="py-2.5 px-2 rounded-[9px] text-[12px] font-semibold text-center no-underline text-[#6D314F] hover:bg-[#F8D6E6]/70 transition-all duration-150"
+          >
+            Login sebagai Admin/Dokter
+          </RouterLink>
+        </div>
+
         <form @submit.prevent="handleSubmit" novalidate>
           <!-- Input 1: NIK -->
           <div class="mb-[18px]">
@@ -383,19 +414,19 @@ const handleForgotPassword = () => {
                   <line x1="14" y1="13" x2="18" y2="13" />
                   <line x1="6" y1="16" x2="10" y2="16" />
                 </svg>
-                <span>NIK / NIP</span>
+                <span>NIK</span>
               </label>
-              <span class="text-[12px] text-[#8E8489] font-medium">16–30 digit</span>
+              <span class="text-[12px] text-[#8E8489] font-medium">16 digit</span>
             </div>
 
             <input
               id="nik-input"
               type="text"
               inputmode="numeric"
-              maxlength="30"
+              maxlength="16"
               :value="nik"
               @input="handleNikInput"
-              placeholder="Masukkan NIK atau NIP Anda"
+              placeholder="Masukkan 16 digit NIK Anda"
               autocomplete="username"
               class="w-full bg-[#FCE3EE] border-[1.5px] border-transparent rounded-[10px] px-[15px] py-[13px] text-[13.5px] text-[#2D2428] outline-none box-border transition-colors duration-200 placeholder:text-[#A89DA4] focus:border-[#6D314F] focus:bg-[#FFF2F7]"
             />

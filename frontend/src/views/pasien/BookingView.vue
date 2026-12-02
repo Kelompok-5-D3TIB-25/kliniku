@@ -1,11 +1,20 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
-import api from '@/services/api'
+import { useRoute, useRouter } from 'vue-router'
+import api, { pasienApi } from '@/services/api'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
 
+const route = useRoute()
 const router = useRouter()
+const activeRescheduleId = ref(
+  String(
+    route.query.antrean_id ||
+      route.query.booking_id ||
+      route.query.ubah_jadwal ||
+      (route.query.reschedule ? route.query.id || '' : '')
+  ).trim()
+)
 
 // 1. Data Pasien Aktif dari backend (/me) & fallback localStorage
 const activeUser = ref({
@@ -113,7 +122,7 @@ const fetchBookingMasterData = async () => {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   try {
     const saved = localStorage.getItem('kliniku_active_user')
     if (saved) {
@@ -130,7 +139,32 @@ onMounted(() => {
     console.error('Gagal memuat active user:', err)
   }
 
-  fetchBookingMasterData()
+  await fetchBookingMasterData()
+
+  // Jika mode ubah jadwal diaktifkan via query param (?reschedule=1 / ?antrean_id=...), isi awal dari booking aktif
+  if (route.query.reschedule || activeRescheduleId.value) {
+    try {
+      const queueRes = await pasienApi.getMyQueue()
+      const activeBooking = queueRes.data?.data
+      if (activeBooking?.antrean_status === 'menunggu_checkin' && activeBooking?.antrean_id) {
+        activeRescheduleId.value = activeRescheduleId.value || String(activeBooking.antrean_id)
+        if (activeBooking.poli?.poli_id) {
+          selectedPoliId.value = activeBooking.poli.poli_id
+        }
+        if (activeBooking.dokter?.dokter_user_id) {
+          selectedDoctorId.value = activeBooking.dokter.dokter_user_id
+        }
+        if (activeBooking.antrean_tanggal) {
+          selectedDate.value = String(activeBooking.antrean_tanggal).slice(0, 10)
+        }
+        if (activeBooking.catatan) {
+          keluhanAwal.value = activeBooking.catatan
+        }
+      }
+    } catch (e) {
+      // Abaikan jika tidak ada booking aktif
+    }
+  }
 })
 
 // 3. State Form dan Stepper
@@ -366,7 +400,7 @@ const handleToStep2 = async () => {
   }
 }
 
-// Navigasi ke Tahap 3: Simpan Booking ke backend (POST /booking)
+// Navigasi ke Tahap 3: Simpan Booking baru (POST /booking) atau Ubah Jadwal (PUT /booking/{id}/ubah-jadwal)
 const handleSaveBooking = async () => {
   if (isSubmittingBooking.value) return
 
@@ -375,11 +409,15 @@ const handleSaveBooking = async () => {
   formErrorMessage.value = ''
 
   try {
-    const res = await api.post('/booking', {
+    const payload = {
       dokter_user_id: selectedDoctorId.value,
       tanggal: selectedDate.value,
       keluhan: keluhanAwal.value.trim(),
-    })
+    }
+
+    const res = activeRescheduleId.value
+      ? await pasienApi.rescheduleBooking(activeRescheduleId.value, payload)
+      : await pasienApi.createBooking(payload)
 
     const resData = res.data?.data || {}
     bookingResult.value = {
@@ -396,6 +434,14 @@ const handleSaveBooking = async () => {
       tanggalFormatted: formatDateIndo(resData.antrean_tanggal || selectedDate.value),
       pasienNama: activeUser.value.namaLengkap,
       keluhanAwal: resData.catatan || keluhanAwal.value.trim(),
+    }
+
+    if (activeRescheduleId.value) {
+      toastMessage.value = res.data?.message || 'Jadwal kunjungan berhasil diubah.'
+      showToast.value = true
+      setTimeout(() => {
+        showToast.value = false
+      }, 3000)
     }
 
     currentStep.value = 3

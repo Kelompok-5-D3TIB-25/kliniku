@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import api from '@/services/api'
+import api, { authApi } from '@/services/api'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
 
@@ -256,28 +256,54 @@ const openEditModal = () => {
   editErrorMessage.value = ''
   editForm.value = {
     ...profil.value,
-    tanggalLahir: profil.value.rawTanggalLahir || profil.value.tanggalLahir,
+    namaLengkap: profil.value.namaLengkap === '-' ? '' : profil.value.namaLengkap,
+    whatsapp: profil.value.whatsapp === '-' ? '' : profil.value.whatsapp,
+    email: profil.value.email === '-' ? '' : profil.value.email,
+    tanggalLahir: profil.value.rawTanggalLahir || '',
+    alamat: profil.value.alamat === '-' ? '' : profil.value.alamat,
   }
   isEditModalOpen.value = true
+}
+
+// Normalisasi tanggal lahir ke YYYY-MM-DD jika user memasukkan format DD/MM/YYYY atau DD-MM-YYYY
+const normalizeBirthDate = (rawDate) => {
+  const val = String(rawDate || '').trim()
+  if (!val || val === '-') return null
+  if (/^\d{4}-\d{2}-\d{2}$/.test(val)) return val
+  const dmyMatch = val.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/)
+  if (dmyMatch) {
+    return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`
+  }
+  return false
 }
 
 // Simpan Perubahan Data ke backend (PUT /me)
 const saveProfile = async () => {
   if (isSavingProfile.value) return
 
+  const normalizedTgl = normalizeBirthDate(editForm.value.tanggalLahir)
+  if (normalizedTgl === false) {
+    editErrorMessage.value = 'Format tanggal lahir harus YYYY-MM-DD (contoh: 1998-05-12).'
+    return
+  }
+
   editErrorMessage.value = ''
   isSavingProfile.value = true
 
   try {
-    const payload = {
-      nama: String(editForm.value.namaLengkap || '').trim(),
-      nowa: String(editForm.value.whatsapp || '').trim(),
-      email: String(editForm.value.email || '').trim(),
-      tgllahir: editForm.value.tanggalLahir,
-      alamat: String(editForm.value.alamat || '').trim(),
-    }
+    const payload = {}
+    const nama = String(editForm.value.namaLengkap || '').trim()
+    const nowa = String(editForm.value.whatsapp || '').trim()
+    const email = String(editForm.value.email || '').trim()
+    const alamat = String(editForm.value.alamat || '').trim()
 
-    const res = await api.put('/me', payload)
+    if (nama && nama !== '-') payload.nama = nama
+    if (nowa && nowa !== '-') payload.nowa = nowa
+    if (email && email !== '-') payload.email = email
+    if (normalizedTgl) payload.tgllahir = normalizedTgl
+    if (alamat && alamat !== '-') payload.alamat = alamat
+
+    const res = await authApi.updateProfile(payload)
     const updatedMe = res.data?.data
 
     if (updatedMe) {
@@ -289,7 +315,7 @@ const saveProfile = async () => {
     isEditModalOpen.value = false
     triggerToast('Perubahan Berhasil Disimpan!', res.data?.message || 'Data pribadi akun Anda telah berhasil diperbarui.', 'Data Pribadi')
   } catch (err) {
-    const msg = extractApiError(err, 'Gagal memperbarui profil. Endpoint update profil belum tersedia atau data tidak valid.')
+    const msg = extractApiError(err, 'Gagal memperbarui profil. Periksa kembali data yang diinput.')
     editErrorMessage.value = msg
     triggerToast('Gagal Menyimpan Perubahan', msg, 'Error')
   } finally {
@@ -304,12 +330,16 @@ const openSecurityModal = () => {
   isSecurityModalOpen.value = true
 }
 
-// Simpan Sandi Baru ke backend
+// Simpan Sandi Baru ke backend (PUT /me/password)
 const saveSecurity = async () => {
   if (isSavingSecurity.value) return
 
   if (!passwordForm.value.passwordLama || !passwordForm.value.passwordBaru) {
     securityErrorMessage.value = 'Harap isi kata sandi dengan lengkap!'
+    return
+  }
+  if (passwordForm.value.passwordBaru.length < 8) {
+    securityErrorMessage.value = 'Kata sandi baru minimal 8 karakter!'
     return
   }
   if (passwordForm.value.passwordBaru !== passwordForm.value.konfirmasiPassword) {
@@ -321,7 +351,7 @@ const saveSecurity = async () => {
   isSavingSecurity.value = true
 
   try {
-    const res = await api.put('/me/password', {
+    const res = await authApi.changePassword({
       current_password: passwordForm.value.passwordLama,
       password: passwordForm.value.passwordBaru,
       password_confirmation: passwordForm.value.konfirmasiPassword,

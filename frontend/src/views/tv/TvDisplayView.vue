@@ -1,18 +1,14 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import api from '@/services/api'
+import { publicApi } from '@/services/api'
 
 const router = useRouter()
 
-// Helper format loket agar selalu bersih menjadi "Loket"
+// Helper format nama loket dari API (contoh: "Loket 1", fallback "Loket")
 const formatLoketName = (val) => {
   if (!val) return 'Loket'
-  const str = String(val).trim()
-  if (/^loket\s*0?1$/i.test(str) || str.toLowerCase() === 'loket 01' || str.toLowerCase() === 'loket 1') {
-    return 'Loket'
-  }
-  return str.replace(/loket\s*0?1/gi, 'Loket')
+  return String(val).trim()
 }
 
 // State Antrean TV Real-time dari API /display/tv
@@ -24,12 +20,14 @@ const currentQueue = ref({
   loket: 'Loket',
   lokasi: 'POLIKLINIK KLINIKU',
   panggilanKe: 0,
+  isRecall: false,
   waktuPanggil: '',
   teksTts: '',
   timestamp: 0
 })
 
 const displayPolis = ref([])
+const nextQueues = ref([])
 const isAudioEnabled = ref(true)
 const isSpeaking = ref(false)
 const isFullscreen = ref(false)
@@ -148,10 +146,22 @@ const fetchTvDisplay = async (triggerSound = false) => {
   isFetchingTv.value = true
 
   try {
-    const res = await api.get('/display/tv')
+    const res = await publicApi.getDisplayTv()
     const data = res.data?.data || {}
     const poliRows = Array.isArray(data.display_poli) ? data.display_poli : []
     displayPolis.value = poliRows
+
+    const upcomingRows = Array.isArray(data.daftar_antrean_berikutnya)
+      ? data.daftar_antrean_berikutnya
+      : []
+    nextQueues.value = upcomingRows.map((item) => ({
+      antreanId: item.antrean_id,
+      noTiket: item.antrean_nomor || '-',
+      poli: item.poli_nama || 'Poliklinik',
+      loket: formatLoketName(item.nama_loket),
+      dokter: item.dokter_nama || '',
+      status: item.status || 'menunggu',
+    }))
 
     const latest = data.panggilan_terbaru
 
@@ -159,19 +169,30 @@ const fetchTvDisplay = async (triggerSound = false) => {
       const matchedPoli = poliRows.find(
         (p) => p.antrean_id === latest.antrean_id || p.poli_nama === latest.poli_nama
       )
-      const panggilanKe = matchedPoli?.panggilan_ke || 1
-      const callSignature = `${latest.antrean_id}|${latest.antrean_nomor}|${latest.waktu_panggil || ''}|${panggilanKe}`
+      const panggilanKe = Number(
+        latest.panggilan_ke || latest.antrean_panggilan_ke || matchedPoli?.panggilan_ke || 1
+      )
+      const isRecall = Boolean(
+        latest.is_panggil_ulang ?? latest.is_recall ?? matchedPoli?.is_panggil_ulang ?? panggilanKe > 1
+      )
+      const loketName = formatLoketName(latest.nama_loket || matchedPoli?.nama_loket)
+      const lokasiText =
+        latest.lokasi ||
+        matchedPoli?.lokasi ||
+        `${loketName.toUpperCase()} • ${String(latest.poli_nama || 'RUANG TUNGGU').toUpperCase()}`
+      const callSignature = `${latest.antrean_id}|${latest.antrean_nomor}|${latest.waktu_panggil || ''}|${panggilanKe}|${isRecall ? 1 : 0}`
       const hasChanged = lastCallSignature.value !== '' && lastCallSignature.value !== callSignature
 
       lastCallSignature.value = callSignature
       currentQueue.value = {
         antreanId: latest.antrean_id,
         noTiket: latest.antrean_nomor,
-        nama: '',
+        nama: latest.pasien_nama || '',
         poli: latest.poli_nama || 'Poliklinik',
-        loket: 'Loket',
-        lokasi: `POLIKLINIK KLINIKU • ${String(latest.poli_nama || 'RUANG TUNGGU').toUpperCase()}`,
+        loket: loketName,
+        lokasi: lokasiText,
         panggilanKe,
+        isRecall,
         waktuPanggil: latest.waktu_panggil || '',
         teksTts: latest.teks_panggilan || matchedPoli?.teks_tts || '',
         timestamp: Date.now()
@@ -187,7 +208,13 @@ const fetchTvDisplay = async (triggerSound = false) => {
       )
 
       if (activePoli) {
-        const callSignature = `${activePoli.antrean_id}|${activePoli.nomor_dipanggil}|${activePoli.waktu_panggil || ''}|${activePoli.panggilan_ke || 0}`
+        const panggilanKe = Number(activePoli.panggilan_ke || 1)
+        const isRecall = Boolean(activePoli.is_panggil_ulang ?? panggilanKe > 1)
+        const loketName = formatLoketName(activePoli.nama_loket)
+        const lokasiText =
+          activePoli.lokasi ||
+          `${loketName.toUpperCase()} • ${String(activePoli.poli_nama || 'RUANG TUNGGU').toUpperCase()}`
+        const callSignature = `${activePoli.antrean_id}|${activePoli.nomor_dipanggil}|${activePoli.waktu_panggil || ''}|${panggilanKe}|${isRecall ? 1 : 0}`
         const hasChanged = lastCallSignature.value !== '' && lastCallSignature.value !== callSignature
 
         lastCallSignature.value = callSignature
@@ -196,9 +223,10 @@ const fetchTvDisplay = async (triggerSound = false) => {
           noTiket: activePoli.nomor_dipanggil,
           nama: '',
           poli: activePoli.poli_nama || 'Poliklinik',
-          loket: 'Loket',
-          lokasi: `POLIKLINIK KLINIKU • ${String(activePoli.poli_nama || 'RUANG TUNGGU').toUpperCase()}`,
-          panggilanKe: activePoli.panggilan_ke || 1,
+          loket: loketName,
+          lokasi: lokasiText,
+          panggilanKe,
+          isRecall,
           waktuPanggil: activePoli.waktu_panggil || '',
           teksTts: activePoli.teks_tts || '',
           timestamp: Date.now()
@@ -217,6 +245,7 @@ const fetchTvDisplay = async (triggerSound = false) => {
           loket: 'Loket',
           lokasi: 'POLIKLINIK KLINIKU • RUANG TUNGGU',
           panggilanKe: 0,
+          isRecall: false,
           waktuPanggil: '',
           teksTts: '',
           timestamp: Date.now()
@@ -253,15 +282,22 @@ const handleFullscreenChange = () => {
 const quickTestCalls = computed(() => {
   return displayPolis.value
     .filter((p) => p.nomor_dipanggil && p.nomor_dipanggil !== '-')
-    .map((p) => ({
-      antreanId: p.antrean_id,
-      noTiket: p.nomor_dipanggil,
-      poli: p.poli_nama || 'Poliklinik',
-      loket: 'Loket',
-      lokasi: `POLIKLINIK KLINIKU • ${String(p.poli_nama || 'RUANG TUNGGU').toUpperCase()}`,
-      panggilanKe: p.panggilan_ke || 1,
-      teksTts: p.teks_tts || '',
-    }))
+    .map((p) => {
+      const loketName = formatLoketName(p.nama_loket)
+      const panggilanKe = Number(p.panggilan_ke || 1)
+      return {
+        antreanId: p.antrean_id,
+        noTiket: p.nomor_dipanggil,
+        poli: p.poli_nama || 'Poliklinik',
+        loket: loketName,
+        lokasi:
+          p.lokasi ||
+          `${loketName.toUpperCase()} • ${String(p.poli_nama || 'RUANG TUNGGU').toUpperCase()}`,
+        panggilanKe,
+        isRecall: Boolean(p.is_panggil_ulang ?? panggilanKe > 1),
+        teksTts: p.teks_tts || '',
+      }
+    })
 })
 
 const testCall = (item) => {
@@ -354,11 +390,17 @@ onUnmounted(() => {
           <span class="font-mono tracking-wider">{{ currentTime }} WIB</span>
         </div>
 
-        <!-- NOMOR ANTREAN TITLE -->
-        <div class="mt-1 sm:mt-2">
+        <!-- NOMOR ANTREAN TITLE & PENANDA PANGGILAN ULANG -->
+        <div class="mt-1 sm:mt-2 flex flex-col items-center gap-2">
           <h2 class="text-xs sm:text-sm md:text-base font-bold tracking-[0.25em] text-[#D8BCCB] uppercase">
             NOMOR ANTREAN
           </h2>
+          <span
+            v-if="currentQueue.isRecall || currentQueue.panggilanKe > 1"
+            class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[#6E2A47]/60 border border-[#E288A3]/40 text-[#FCE4EC] text-[10px] sm:text-xs font-bold tracking-wider uppercase"
+          >
+            <span>Panggilan Ulang Ke-{{ currentQueue.panggilanKe || 2 }}</span>
+          </span>
         </div>
 
         <!-- GIANT TICKET NUMBER -->
@@ -439,6 +481,33 @@ onUnmounted(() => {
             </svg>
             <span>{{ isFullscreen ? 'Keluar Fullscreen' : 'Layar Penuh' }}</span>
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- DAFTAR ANTREAN BERIKUTNYA DARI /display/tv -->
+    <div
+      v-if="nextQueues.length > 0"
+      class="w-full max-w-4xl mt-4 bg-[#160E13] border border-[#2B1B26] rounded-2xl p-4 flex flex-col gap-2.5 text-xs"
+    >
+      <div class="flex items-center justify-between text-[#D8BCCB]">
+        <span class="font-bold uppercase tracking-wider text-[11px]">Antrean Berikutnya</span>
+        <span class="text-[#8A7382]">{{ nextQueues.length }} antrean menunggu</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div
+          v-for="item in nextQueues.slice(0, 6)"
+          :key="item.antreanId"
+          class="bg-[#21151D] border border-[#372130] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+        >
+          <div class="min-w-0">
+            <span class="block font-mono font-black text-sm text-white">{{ item.noTiket }}</span>
+            <span class="block text-[11px] text-[#D8BCCB] truncate">{{ item.poli }}</span>
+          </div>
+          <div class="text-right shrink-0">
+            <span class="block text-[10.5px] font-bold text-[#E288A3]">{{ item.loket }}</span>
+            <span v-if="item.dokter" class="block text-[10px] text-[#8A7382] truncate max-w-[110px]">{{ item.dokter }}</span>
+          </div>
         </div>
       </div>
     </div>

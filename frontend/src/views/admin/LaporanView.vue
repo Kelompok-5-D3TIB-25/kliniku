@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
-import api from '@/services/api'
+import api, { adminApi } from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
@@ -94,37 +94,75 @@ const fetchMasterOptions = async () => {
   }
 }
 
+// Helper hitung usia dari tanggal lahir YYYY-MM-DD
+const calculateAgeFromBirthDate = (tglLahir) => {
+  if (!tglLahir) return '-'
+  const birth = new Date(String(tglLahir).slice(0, 10))
+  if (Number.isNaN(birth.getTime())) return '-'
+  const today = new Date()
+  let age = today.getFullYear() - birth.getFullYear()
+  const monthDiff = today.getMonth() - birth.getMonth()
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
+    age--
+  }
+  return age >= 0 ? `${age} Thn` : '-'
+}
+
+// Bangun parameter filter query backend untuk laporan kunjungan & export CSV
+const buildReportFilterParams = () => {
+  const params = {}
+  if (filterTanggal.value) {
+    params.tanggal_mulai = filterTanggal.value
+    params.tanggal_selesai = filterTanggal.value
+  }
+  if (filterPoli.value !== 'Semua') {
+    params.poli_id = filterPoli.value
+  }
+  if (filterStatus.value === 'Selesai') {
+    params.status = 'selesai'
+  } else if (filterStatus.value === 'Sedang Menunggu') {
+    params.status_grup = 'menunggu'
+  } else if (filterStatus.value === 'Batal / Dilewati') {
+    params.status_grup = 'batal_dilewati'
+  }
+  return params
+}
+
 // Muat rekap laporan kunjungan dari GET /admin/laporan-kunjungan
 const fetchReport = async (showSuccessToast = false) => {
   isLoadingReport.value = true
   try {
-    const params = {}
-    if (filterTanggal.value) {
-      params.tanggal_mulai = filterTanggal.value
-      params.tanggal_selesai = filterTanggal.value
-    }
-    if (filterPoli.value !== 'Semua') {
-      params.poli_id = filterPoli.value
-    }
-    if (filterStatus.value === 'Selesai') {
-      params.status = 'selesai'
-    }
+    const params = buildReportFilterParams()
 
-    const res = await api.get('/admin/laporan-kunjungan', { params })
+    const res = await adminApi.getVisitReport(params)
     const rows = Array.isArray(res.data?.data?.daftar_kunjungan)
       ? res.data.data.daftar_kunjungan
       : []
 
     allVisits.value = rows.map((r, idx) => {
       const waktuRaw = r.waktu_checkin || r.waktu_panggil || r.waktu_selesai || ''
+      const tglLahir = r.tgl_lahir || r.tanggal_lahir || ''
+      let usiaLabel = '-'
+      if (r.usia !== undefined && r.usia !== null && r.usia !== '') {
+        usiaLabel = typeof r.usia === 'number' || /^\d+$/.test(String(r.usia))
+          ? `${r.usia} Thn`
+          : String(r.usia)
+      } else if (tglLahir) {
+        usiaLabel = calculateAgeFromBirthDate(tglLahir)
+      }
+
       return {
         id: r.antrean_id,
         no: idx + 1,
+        tanggal: r.tanggal || '-',
         waktu: waktuRaw ? String(waktuRaw).slice(0, 5) : (r.tanggal || '-'),
         noAntrean: r.nomor_antrean || '-',
         nama: r.nama_pasien || 'Pasien Walk-in',
-        nik: r.norm || '-',
-        usia: r.tanggal || '-',
+        nik: r.user_nik || r.nik || r.norm || '-',
+        norm: r.norm || '-',
+        tanggalLahir: tglLahir,
+        usia: usiaLabel,
+        jenisKelamin: r.jenis_kelamin || '-',
         poli: r.poli || '-',
         dokter: r.dokter || '-',
         pendaftaran: r.jenis === 'walkin' ? 'Walk-in Loket' : 'Online Booking',
@@ -165,6 +203,7 @@ const filteredVisits = computed(() => {
     const matchSearch =
       item.nama.toLowerCase().includes(q) ||
       item.nik.toLowerCase().includes(q) ||
+      item.norm.toLowerCase().includes(q) ||
       item.noAntrean.toLowerCase().includes(q) ||
       item.poli.toLowerCase().includes(q)
 
@@ -234,30 +273,74 @@ const unduhPdf = () => {
   }, 400)
 }
 
-// Aksi Unduh Excel (.xlsx) / CSV dari Endpoint Backend GET /admin/laporan-kunjungan/export
+// Escape nilai sel CSV secara aman
+const escapeCsvCell = (val) => {
+  const str = String(val ?? '-')
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`
+  }
+  return str
+}
+
+// Aksi Unduh Excel (.xlsx) / CSV dari Endpoint Backend GET /admin/laporan-kunjungan/export (atau hasil filter grup lokal)
 const unduhExcel = async () => {
   if (isExportingCsv.value) return
   isExportingCsv.value = true
 
   try {
-    const params = {}
-    if (filterTanggal.value) {
-      params.tanggal_mulai = filterTanggal.value
-      params.tanggal_selesai = filterTanggal.value
-    }
-    if (filterPoli.value !== 'Semua') {
-      params.poli_id = filterPoli.value
-    }
-    if (filterStatus.value === 'Selesai') {
-      params.status = 'selesai'
+    const needsClientCsv =
+      Boolean(searchQuery.value.trim()) ||
+      filterStatus.value === 'Sedang Menunggu' ||
+      filterStatus.value === 'Batal / Dilewati'
+
+    let blob
+    if (needsClientCsv) {
+      const headers = [
+        'No',
+        'Tanggal',
+        'Waktu',
+        'No. Antrean',
+        'No. RM',
+        'NIK',
+        'Nama Pasien',
+        'Usia',
+        'Tanggal Lahir',
+        'Jenis Kelamin',
+        'Poli',
+        'Dokter',
+        'Jenis Pendaftaran',
+        'Status',
+      ]
+      const csvRows = [
+        headers.map(escapeCsvCell).join(','),
+        ...filteredVisits.value.map((row, i) =>
+          [
+            i + 1,
+            row.tanggal || '-',
+            row.waktu,
+            row.noAntrean,
+            row.norm,
+            row.nik,
+            row.nama,
+            row.usia,
+            row.tanggalLahir || '-',
+            row.jenisKelamin,
+            row.poli,
+            row.dokter,
+            row.pendaftaran,
+            row.status,
+          ]
+            .map(escapeCsvCell)
+            .join(',')
+        ),
+      ]
+      blob = new Blob(['\uFEFF' + csvRows.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+    } else {
+      const params = buildReportFilterParams()
+      const res = await adminApi.exportVisitReportCsv(params)
+      blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' })
     }
 
-    const res = await api.get('/admin/laporan-kunjungan/export', {
-      params,
-      responseType: 'blob',
-    })
-
-    const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' })
     const url = window.URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -269,7 +352,7 @@ const unduhExcel = async () => {
 
     triggerToast(
       'Laporan CSV/Excel Berhasil Diunduh!',
-      'File rekap kunjungan resmi berhasil diunduh dari server.',
+      'File rekap kunjungan resmi berhasil diunduh.',
       'Unduh Excel'
     )
   } catch (err) {
@@ -701,7 +784,10 @@ const confirmLogout = async () => {
                         {{ row.nama }}
                       </span>
                       <span class="text-[11px] text-[#7E7379] font-mono mt-0.5">
-                        NIK: {{ row.nik }} • {{ row.usia }}
+                        NIK: {{ row.nik }} • {{ row.usia }} • {{ row.jenisKelamin }}
+                        <template v-if="row.norm && row.norm !== '-' && row.norm !== row.nik">
+                          • RM: {{ row.norm }}
+                        </template>
                       </span>
                     </div>
                   </td>

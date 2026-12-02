@@ -1,101 +1,93 @@
-# Pemetaan Endpoint API KLINIKU ke Halaman Vue
+# Frontend API Map — KLINIKU
 
-Dokumen ini memetakan seluruh endpoint dari `backend/routes/api.php` ke halaman-halaman Vue di `frontend/src/views/`.
+Dokumen ini memetakan seluruh endpoint REST API backend Laravel (`backend/routes/api.php` dan `backend/docs/API_DOCUMENTATION.md`) yang digunakan oleh aplikasi frontend Vue 3 (`frontend/src/services/api.js`).
 
-- **Base URL (`frontend/.env`)**: `VITE_API_BASE_URL=http://localhost:8080/api`
-- **Service Client**: `frontend/src/services/api.js` (otomatis melampirkan header `Authorization: Bearer <token>` dari `localStorage.getItem('token')`)
-- **Catatan Prefix**: Seluruh endpoint di `backend/routes/api.php` tersedia melalui alias root `/api/...` maupun prefix versi `/api/v1/...`. Dengan `baseURL` mengarah ke `/api`, panggilan seperti `api.post('/login')` otomatis mengakses `http://localhost:8080/api/login` (atau gunakan `/v1/login` untuk jalur versi eksplisit).
-
----
-
-## 1. Pemetaan Endpoint Berdasarkan Modul
-
-### A. Autentikasi & Registrasi (Publik & Sesi JWT)
-
-| Method | Endpoint (`/api/...` & `/api/v1/...`) | Akses / Middleware | Halaman Vue (`frontend/src/views/`) | Keterangan |
-| :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/register`, `/auth/register` | Publik (`throttle:api`) | `auth/RegisterView.vue` | Registrasi akun pasien baru |
-| `GET \| POST` | `/check-nik` | Publik (`throttle:api`) | `auth/RegisterView.vue`, `admin/PendaftaranView.vue` | Cek duplikasi / validasi NIK |
-| `GET` | `/polis` | Publik (`throttle:api`) | `auth/RegisterView.vue`, `pasien/BookingView.vue`, `admin/JadwalKuotaView.vue` | Daftar poliklinik tersedia |
-| `POST` | `/login`, `/auth/login` | Publik (`throttle:login`) | `auth/LoginView.vue` | Login dengan NIK/kredensial + Google reCAPTCHA v2 & kirim OTP |
-| `GET \| POST` | `/verify-otp`, `/auth/verify-otp` | Publik (`throttle:otp`) | `auth/OtpView.vue` | Verifikasi OTP 6-digit & penerbitan token JWT |
-| `POST` | `/resend-otp`, `/auth/resend-otp` | Publik (`throttle:otp_resend`) | `auth/OtpView.vue` | Kirim ulang kode OTP |
-| `GET` | `/me`, `/auth/me` | `jwt.auth` | `pasien/ProfilView.vue`, `pasien/BerandaView.vue`, `dokter/DokterDashboardView.vue`, `admin/DashboardView.vue` | Ambil profil pengguna yang sedang login |
-| `POST` | `/logout`, `/auth/logout` | `jwt.auth` | `pasien/ProfilView.vue` (serta aksi logout di dashboard pasien/dokter/admin) | Logout & invalidasi sesi JWT |
-
-### B. Pemesanan Antrean & Kuota Dokter (US-03)
-
-| Method | Endpoint (`/api/...` & `/api/v1/...`) | Akses / Middleware | Halaman Vue (`frontend/src/views/`) | Keterangan |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/booking/dokter` | Publik (`throttle:api`) | `pasien/BookingView.vue`, `admin/PendaftaranView.vue`, `admin/JadwalKuotaView.vue` | Daftar dokter dan jadwal praktik |
-| `POST` | `/booking/cek-kuota` | Publik (`throttle:api`) | `pasien/BookingView.vue` | Cek sisa kuota dokter (H-7 s/d Hari H) |
-| `POST` | `/booking` | `jwt.auth`, `role:pasien` | `pasien/BookingView.vue` | Buat pemesanan antrean online |
-| `GET` | `/booking/{id}/tiket` | `jwt.auth` | `pasien/BookingView.vue`, `pasien/BerandaView.vue`, `pasien/RiwayatView.vue` | Detail e-Tiket & kode QR antrean |
-| `POST` | `/booking/{id}/batal` | `jwt.auth`, `role:pasien` | `pasien/BerandaView.vue`, `pasien/RiwayatView.vue` | Batalkan pemesanan antrean (`menunggu_checkin`) |
-
-### C. Antrean Pasien, Live Tracker & TV Display (US-02)
-
-| Method | Endpoint (`/api/...` & `/api/v1/...`) | Akses / Middleware | Halaman Vue (`frontend/src/views/`) | Keterangan |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/display/tv` | Publik (`throttle:api`) | `tv/TvDisplayView.vue` | Data monitor TV ruang tunggu & teks TTS |
-| `GET` | `/antrean/live/{id}` | Publik (`throttle:api`) | `pasien/BerandaView.vue` | Live tracking posisi antrean & estimasi waktu tunggu |
-| `GET` | `/antrean/poli/{poli_id}/hari-ini` | Publik (`throttle:api`) | `tv/TvDisplayView.vue`, `pasien/BerandaView.vue` | Daftar antrean poli pada hari ini |
-| `GET` | `/antrean/saya` | `jwt.auth`, `role:pasien` | `pasien/BerandaView.vue`, `pasien/RiwayatView.vue` | Daftar antrean aktif / riwayat milik pasien |
-
-### D. Riwayat Medis Pasien (US-07)
-
-| Method | Endpoint (`/api/...` & `/api/v1/...`) | Akses / Middleware | Halaman Vue (`frontend/src/views/`) | Keterangan |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/pasien/riwayat-medis` | `jwt.auth`, `role:pasien` | `pasien/RiwayatView.vue` | Daftar riwayat rekam medis pribadi pasien |
-| `GET` | `/pasien/riwayat-medis/{id}` | `jwt.auth`, `role:pasien` | `pasien/RiwayatView.vue` | Detail rekam medis pribadi (terdekripsi) |
-
-### E. Portal Dokter Poli (US-05)
-
-| Method | Endpoint (`/api/...` & `/api/v1/...`) | Akses / Middleware | Halaman Vue (`frontend/src/views/`) | Keterangan |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/dokter/antrean-hari-ini` | `jwt.auth`, `role:dokter` | `dokter/DokterDashboardView.vue` | Daftar antrean pasien dokter hari ini |
-| `GET` | `/dokter/pasien/{pasien_user_id}/rekam-medis` | `jwt.auth`, `role:dokter` | `dokter/DokterDashboardView.vue` | Riwayat rekam medis pasien yang diperiksa |
-| `POST` | `/dokter/rekam-medis` | `jwt.auth`, `role:dokter` | `dokter/DokterDashboardView.vue` | Simpan hasil pemeriksaan & rekam medis (AES-256) |
-
-### F. Admin Loket / Staf: Check-in, Walk-in & Pemanggilan Antrean (US-04, US-08)
-
-| Method | Endpoint (`/api/...` & `/api/v1/...`) | Akses / Middleware | Halaman Vue (`frontend/src/views/`) | Keterangan |
-| :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/loket/checkin-qr` | `jwt.auth`, `role:staf` | `admin/PendaftaranView.vue`, `admin/DashboardView.vue` | Verifikasi QR Code e-Tiket saat check-in loket |
-| `POST` | `/loket/pendaftaran-walkin` | `jwt.auth`, `role:staf` | `admin/PendaftaranView.vue` | Pendaftaran pasien walk-in langsung di loket |
-| `GET` | `/loket/antrean-hari-ini` | `jwt.auth`, `role:staf` | `admin/DashboardView.vue`, `admin/PendaftaranView.vue` | Monitoring antrean loket hari ini |
-| `POST` | `/loket/antrean/{id}/panggil` | `jwt.auth`, `role:staf` | `admin/DashboardView.vue` | Panggil antrean pasien (TV TTS + notifikasi email) |
-| `POST` | `/loket/antrean/{id}/panggil-ulang` | `jwt.auth`, `role:staf` | `admin/DashboardView.vue` | Panggil ulang antrean (recall) |
-| `POST` | `/loket/antrean/{id}/lewati` | `jwt.auth`, `role:staf` | `admin/DashboardView.vue` | Lewati antrean (skip) |
-| `POST` | `/loket/antrean/{id}/layani` | `jwt.auth`, `role:staf` | `admin/DashboardView.vue` | Ubah status antrean menjadi sedang diperiksa |
-
-### G. Admin: Jadwal Dokter, Kuota & Laporan Kunjungan (US-06, US-09)
-
-| Method | Endpoint (`/api/...` & `/api/v1/...`) | Akses / Middleware | Halaman Vue (`frontend/src/views/`) | Keterangan |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/admin/jadwal` | `jwt.auth`, `role:staf` | `admin/JadwalKuotaView.vue` | Lihat daftar jadwal & kuota praktik dokter |
-| `POST` | `/admin/jadwal` | `jwt.auth`, `role:staf` | `admin/JadwalKuotaView.vue` | Tambah jadwal praktik dokter |
-| `PUT` | `/admin/jadwal/{id}` | `jwt.auth`, `role:staf` | `admin/JadwalKuotaView.vue` | Update jadwal, kuota, atau status cuti dokter |
-| `DELETE` | `/admin/jadwal/{id}` | `jwt.auth`, `role:staf` | `admin/JadwalKuotaView.vue` | Hapus jadwal praktik dokter |
-| `GET` | `/admin/laporan-kunjungan` | `jwt.auth`, `role:staf` | `admin/LaporanView.vue`, `admin/DashboardView.vue` | Rekapitulasi & statistik laporan kunjungan |
-| `GET` | `/admin/laporan-kunjungan/export` | `jwt.auth`, `role:staf` | `admin/LaporanView.vue` | Download export laporan kunjungan format CSV |
+> **Base URL**: `import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api'` (seluruh route juga memiliki alias `/api/v1/...` di backend).  
+> **Autentikasi**: Header `Authorization: Bearer <JWT_TOKEN>` untuk endpoint terproteksi.
 
 ---
 
-## 2. Ringkasan per Halaman Vue (`frontend/src/views/`)
+## 1. Health & Autentikasi Publik
 
-| File Halaman Vue | Endpoint yang Digunakan |
-| :--- | :--- |
-| `auth/LoginView.vue` | `POST /login` (atau `/auth/login`) |
-| `auth/OtpView.vue` | `POST /verify-otp` (atau `/auth/verify-otp`), `POST /resend-otp` (atau `/auth/resend-otp`) |
-| `auth/RegisterView.vue` | `GET\|POST /check-nik`, `GET /polis`, `POST /register` (atau `/auth/register`) |
-| `pasien/BerandaView.vue` | `GET /me`, `GET /antrean/saya`, `GET /antrean/live/{id}`, `GET /antrean/poli/{poli_id}/hari-ini`, `GET /booking/{id}/tiket`, `POST /booking/{id}/batal`, `POST /logout` |
-| `pasien/BookingView.vue` | `GET /polis`, `GET /booking/dokter`, `POST /booking/cek-kuota`, `POST /booking`, `GET /booking/{id}/tiket` |
-| `pasien/ProfilView.vue` | `GET /me`, `POST /logout` |
-| `pasien/RiwayatView.vue` | `GET /antrean/saya`, `GET /booking/{id}/tiket`, `POST /booking/{id}/batal`, `GET /pasien/riwayat-medis`, `GET /pasien/riwayat-medis/{id}` |
-| `dokter/DokterDashboardView.vue` | `GET /me`, `GET /dokter/antrean-hari-ini`, `GET /dokter/pasien/{pasien_user_id}/rekam-medis`, `POST /dokter/rekam-medis`, `POST /logout` |
-| `admin/DashboardView.vue` | `GET /me`, `GET /loket/antrean-hari-ini`, `POST /loket/checkin-qr`, `POST /loket/antrean/{id}/panggil`, `POST /loket/antrean/{id}/panggil-ulang`, `POST /loket/antrean/{id}/lewati`, `POST /loket/antrean/{id}/layani`, `GET /admin/laporan-kunjungan`, `POST /logout` |
-| `admin/PendaftaranView.vue` | `GET\|POST /check-nik`, `GET /booking/dokter`, `GET /loket/antrean-hari-ini`, `POST /loket/checkin-qr`, `POST /loket/pendaftaran-walkin` |
-| `admin/JadwalKuotaView.vue` | `GET /polis`, `GET /booking/dokter`, `GET /admin/jadwal`, `POST /admin/jadwal`, `PUT /admin/jadwal/{id}`, `DELETE /admin/jadwal/{id}` |
-| `admin/LaporanView.vue` | `GET /admin/laporan-kunjungan`, `GET /admin/laporan-kunjungan/export` |
-| `tv/TvDisplayView.vue` | `GET /display/tv`, `GET /antrean/poli/{poli_id}/hari-ini` |
+| Method | Endpoint | Alias Backend | Deskripsi | Payload / Query Utama |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/health` | `/v1/health` | Cek status API & koneksi database | - |
+| `POST` | `/check-nik` | `/v1/check-nik` | Cek apakah NIK sudah terdaftar (registrasi pasien) | `{ nik }` |
+| `POST` | `/register` | `/v1/register` | Registrasi akun pasien baru & generate No. RM | `{ nik, nama, nowa, email, tgllahir, jeniskelamin, alamat, password, password_confirmation }` |
+| `POST` | `/login` | `/v1/login` | Login terpisah per role + reCAPTCHA v2 | Pasien: `{ nik, password, recaptcha_token }` • Admin/Dokter: `{ email, password, recaptcha_token }` |
+| `POST` | `/verify-otp` | `/v1/verify-otp` | Verifikasi OTP 6-digit email pasien untuk mendapatkan JWT | `{ nik, otp }` |
+| `POST` | `/resend-otp` | `/v1/resend-otp` | Kirim ulang kode OTP ke email terdaftar | `{ nik }` |
+
+---
+
+## 2. Profil Pengguna Terautentikasi (`jwt.auth`)
+
+| Method | Endpoint | Alias Backend | Deskripsi | Payload / Response Utama |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/me` | `/auth/me` | Ambil profil user aktif (`user_id`, `user_nik`, `user_nip`, `user_nama`, `user_email`, `user_nowa`, `user_role`, `profile`) | Mengembalikan objek `data` profil sesuai role |
+| `PUT` | `/me` | `/auth/me` | Perbarui profil user (update parsial `sometimes`) | `{ nama?, nowa?, email?, alamat?, tgllahir? (YYYY-MM-DD), jeniskelamin?, nobpjs?, goldarah?, alergiobat? }` |
+| `PUT` | `/me/password` | `/auth/me/password` | Ubah kata sandi akun aktif | `{ current_password, password, password_confirmation }` |
+| `POST` | `/logout` | `/auth/logout` | Invalidate JWT token sesi aktif | - |
+
+---
+
+## 3. Publik & Layar Antrean TV
+
+| Method | Endpoint | Alias Backend | Deskripsi | Query / Response Utama |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/polis` | `/v1/polis` | Daftar poliklinik tersedia (`poli_id`, `poli_nama`, `poli_keterangan`) | - |
+| `GET` | `/jadwal` | `/v1/jadwal` | Daftar jadwal praktik dokter publik | `?poli_id=&hari=&status=` *(opsional)* |
+| `GET` | `/display/tv` | `/v1/display/tv` | Data real-time layar TV ruang tunggu (dipanggil & antrean berikutnya per poli) | Digunakan dengan auto-polling & TTS |
+
+---
+
+## 4. Portal Pasien (`role:pasien`)
+
+| Method | Endpoint | Alias Backend | Deskripsi | Payload / Query Utama |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/booking/dokter` | `/v1/booking/dokter` | Daftar dokter & jadwal praktik untuk booking/ubah jadwal | `?poli_id=` *(opsional)* |
+| `POST` | `/booking/cek-kuota` | `/v1/booking/cek-kuota` | Cek ketersediaan & sisa kuota dokter pada tanggal tertentu | `{ dokter_user_id, tanggal }` |
+| `POST` | `/booking` | `/v1/booking` | Buat janji temu poliklinik baru & terbitkan e-tiket QR | `{ dokter_user_id, tanggal, keluhan }` |
+| `PUT` | `/booking/{id}/ubah-jadwal` | `/v1/booking/{id}/ubah-jadwal` | Ubah jadwal (reschedule) janji temu status `menunggu_checkin` tanpa mengubah QR e-tiket | `{ tanggal, dokter_user_id, keluhan }` |
+| `POST` | `/booking/{id}/batal` | `/v1/booking/{id}/batal` | Batalkan janji temu aktif pasien | `{ alasan? }` |
+| `GET` | `/booking/{id}/tiket` | `/v1/booking/{id}/tiket` | Ambil detail e-tiket booking (QR code, nomor antrean, poli, dokter, jadwal) | - |
+| `GET` | `/antrean/saya` | `/v1/antrean/saya` | Cek status antrean aktif pasien hari ini/mendatang | - |
+| `GET` | `/antrean/live/{poli_id}` | `/v1/antrean/live/{poli_id}` | Status nomor antrean sedang dipanggil & estimasi di poli tertentu | - |
+| `GET` | `/pasien/riwayat-medis` | `/v1/pasien/riwayat-medis` | Daftar riwayat kunjungan & rekam medis AES-256 terdekripsi (`catatan_dokter`, dll.) | Mengembalikan `{ total, riwayat: [...] }` |
+| `GET` | `/pasien/riwayat-medis/{id}` | `/v1/pasien/riwayat-medis/{id}` | Detail berkas rekam medis pribadi (`403` jika bukan milik pasien) | Termasuk `keluhan`, `diagnosa`, `tanda_vital`, `tindakan`, `resep_obat`, `catatan_dokter` |
+
+---
+
+## 5. Portal Dokter Poliklinik (`role:dokter` / `role:staf,dokter`)
+
+| Method | Endpoint | Alias Backend | Deskripsi | Payload / Query Utama |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/dokter/antrean-hari-ini` | `/v1/dokter/antrean-hari-ini` | Daftar pasien & antrean dokter hari ini (`dokter`, `shift`, `antrean[]` dengan `kategori`, `total_riwayat`) | `?status=menunggu` *(opsional)* |
+| `POST` | `/dokter/antrean/{id}/layani` | `/v1/dokter/antrean/{id}/layani` | Mulai pemeriksaan pasien oleh dokter (ubah status menjadi `sedang_diperiksa`) | - |
+| `POST` | `/loket/antrean/{id}/layani` | `/v1/loket/antrean/{id}/layani` | Mulai melayani antrean (`role:staf,dokter`) | - |
+| `GET` | `/dokter/pasien/{pasien_user_id}/rekam-medis` | `/v1/dokter/pasien/{pasien_user_id}/rekam-medis` | Riwayat rekam medis pasien terdekripsi (AES-256) beserta gol. darah, alergi, & `catatan_dokter` | - |
+| `POST` | `/dokter/rekam-medis` | `/v1/dokter/rekam-medis` | Simpan pemeriksaan medis terenkripsi AES-256 & selesaikan antrean | `{ antrean_id, keluhan, diagnosa, tanda_vital, tindakan, resep_obat, catatan_dokter? }` |
+
+---
+
+## 6. Portal Admin Loket & Manajemen (`role:staf`)
+
+| Method | Endpoint | Alias Backend | Deskripsi | Payload / Query Utama |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` / `POST` | `/loket/pasien/cari` | `/loket/pasien/cari-nik` | Cari data pasien lama berdasarkan NIK/No. RM untuk pendaftaran walk-in | `?nik=` atau `{ nik }` |
+| `POST` | `/loket/pendaftaran-walkin` | `/v1/loket/pendaftaran-walkin` | Pendaftaran pasien walk-in di loket (pasien lama atau baru) | `{ nik, nama, dokter_user_id, keluhan, ... }` |
+| `POST` | `/loket/checkin-qr` | `/v1/loket/checkin-qr` | Validasi QR Code / kode booking pasien online untuk masuk antrean `menunggu` | `{ qr_code }` |
+| `GET` | `/loket/antrean-aktif` | `/v1/loket/antrean-aktif` | Daftar antrean aktif loket & statistik harian | `?poli_id=&status=&tanggal=` |
+| `POST` | `/loket/antrean/{id}/panggil` | `/v1/loket/antrean/{id}/panggil` | Panggil pasien (update status `dipanggil`, memicu TV display & notifikasi email) | - |
+| `POST` | `/loket/antrean/{id}/panggil-ulang` | `/v1/loket/antrean/{id}/panggil-ulang` | Panggil ulang pasien pada layar TV | - |
+| `POST` | `/loket/antrean/{id}/lewati` | `/v1/loket/antrean/{id}/lewati` | Lewati pasien (`dilewati`) | - |
+| `POST` | `/loket/antrean/{id}/layani` | `/v1/loket/antrean/{id}/layani` | Tandai pasien sedang dilayani / diperiksa (`role:staf,dokter`) | - |
+| `POST` | `/loket/antrean/{id}/selesai` | `/v1/loket/antrean/{id}/selesai` | Tandai antrean selesai langsung dari loket admin | - |
+| `GET` | `/admin/dokter` | `/v1/admin/dokter` | Daftar seluruh akun dokter terdaftar | - |
+| `POST` | `/admin/dokter` | `/v1/admin/dokter` | Tambah akun dokter baru | `{ nama, poli_id, sip, nip?, nik?, nowa?, email?, spesialisasi?, kuota_harian?, password? }` |
+| `GET` | `/admin/jadwal` | `/v1/admin/jadwal` | Daftar jadwal praktik, kuota, dan kuota terpakai | `?poli_id=&hari=&status=&tanggal=` |
+| `POST` | `/admin/jadwal` | `/v1/admin/jadwal` | Tambah jadwal praktik dokter baru | `{ dokter_user_id, hari, jam_mulai, jam_selesai, kuota, status? }` |
+| `PUT` | `/admin/jadwal/{id}` | `/v1/admin/jadwal/{id}` | Perbarui kuota, jam praktik, status (`aktif`/`cuti`/`tutup`), & `keterangan_cuti` | `{ kuota?, status?, keterangan_cuti?, ... }` |
+| `DELETE` | `/admin/jadwal/{id}` | `/v1/admin/jadwal/{id}` | Hapus jadwal praktik (ditolak `422` jika masih ada antrean aktif) | - |
+| `GET` | `/admin/laporan-kunjungan` | `/v1/admin/laporan-kunjungan` | Agregasi metrik & daftar kunjungan harian/periode | `?tanggal_mulai=&tanggal_selesai=&poli_id=&jenis=&status=` |
+| `GET` | `/admin/laporan-kunjungan/export` | `/v1/admin/laporan-kunjungan/export` | Unduh rekap kunjungan dalam format CSV (UTF-8 BOM) | Sama seperti parameter filter laporan |

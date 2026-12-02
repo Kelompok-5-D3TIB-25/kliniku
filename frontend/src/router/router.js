@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import LoginView from '../views/auth/LoginView.vue'
+import AdminDokterLoginView from '../views/auth/AdminDokterLoginView.vue'
 import RegisterView from '../views/auth/RegisterView.vue'
 import OtpView from '../views/auth/OtpView.vue'
 import PatientLayout from '../layouts/PatientLayout.vue'
@@ -25,6 +26,19 @@ const router = createRouter({
       path: '/login',
       name: 'login',
       component: LoginView
+    },
+    {
+      path: '/login/admin-dokter',
+      name: 'login-admin-dokter',
+      component: AdminDokterLoginView
+    },
+    {
+      path: '/login-admin-dokter',
+      redirect: '/login/admin-dokter'
+    },
+    {
+      path: '/login-staff',
+      redirect: '/login/admin-dokter'
     },
     {
       path: '/register',
