@@ -10,6 +10,7 @@ const route = useRoute()
 const otpSessionId = ref('')
 const serverMaskedEmail = ref('')
 const previewOtp = ref('')
+const loginOrigin = ref('/login')
 
 const loadOtpSession = () => {
   try {
@@ -19,6 +20,9 @@ const loadOtpSession = () => {
       otpSessionId.value = parsed.otp_session_id || parsed.request_id || ''
       serverMaskedEmail.value = parsed.masked_email || ''
       previewOtp.value = parsed.preview_otp || ''
+      if (parsed.login_origin) {
+        loginOrigin.value = parsed.login_origin
+      }
     }
   } catch (e) {
     // ignore
@@ -310,6 +314,7 @@ const handleResend = async () => {
           masked_email: serverMaskedEmail.value,
           expires_in: resData.expires_in || 300,
           preview_otp: previewOtp.value,
+          login_origin: loginOrigin.value,
         })
       )
     } catch (e) {
@@ -329,9 +334,9 @@ const handleResend = async () => {
   }
 }
 
-// Ubah Email
+// Kembali ke halaman login asal
 const handleUbahEmail = () => {
-  router.push('/login')
+  router.push(loginOrigin.value || '/login')
 }
 
 // Helper simulasi kode tidak valid

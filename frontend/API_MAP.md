@@ -14,7 +14,7 @@ Dokumen ini memetakan seluruh endpoint REST API backend Laravel (`backend/routes
 | `GET` | `/health` | `/v1/health` | Cek status API & koneksi database | - |
 | `POST` | `/check-nik` | `/v1/check-nik` | Cek apakah NIK sudah terdaftar (registrasi pasien) | `{ nik }` |
 | `POST` | `/register` | `/v1/register` | Registrasi akun pasien baru & generate No. RM | `{ nik, nama, nowa, email, tgllahir, jeniskelamin, alamat, password, password_confirmation }` |
-| `POST` | `/login` | `/v1/login` | Login terpusat (NIK pasien / NIP dokter & staf) + reCAPTCHA v2 | `{ nik, password, recaptcha_token }` *(Pasien butuh verifikasi OTP jika `require_otp: true`)* |
+| `POST` | `/login` | `/v1/login` | Login terpisah per role + reCAPTCHA v2 | Pasien: `{ nik, password, recaptcha_token }` • Admin/Dokter: `{ email, password, recaptcha_token }` |
 | `POST` | `/verify-otp` | `/v1/verify-otp` | Verifikasi OTP 6-digit email pasien untuk mendapatkan JWT | `{ nik, otp }` |
 | `POST` | `/resend-otp` | `/v1/resend-otp` | Kirim ulang kode OTP ke email terdaftar | `{ nik }` |
 
