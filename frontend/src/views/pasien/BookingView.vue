@@ -188,9 +188,11 @@ const errors = ref({
 const showToast = ref(false)
 const toastMessage = ref('')
 
-// Rentang Tanggal (Hari ini s/d 7 hari ke depan)
+// Rentang Tanggal (Minimal esok hari H+1 s/d maksimal 7 hari ke depan)
 const minDate = computed(() => {
-  return formatLocalDate(new Date())
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  return formatLocalDate(d)
 })
 
 const maxDate = computed(() => {
@@ -373,6 +375,14 @@ const handleToStep2 = async () => {
 
   if (errors.value.poli || errors.value.dokter || errors.value.tanggal || errors.value.keluhan) {
     formErrorMessage.value = 'Data Belum Lengkap!'
+    hasFormError.value = true
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+
+  if (selectedDate.value < minDate.value) {
+    errors.value.tanggal = true
+    formErrorMessage.value = 'Pemesanan janji temu online minimal untuk esok hari.'
     hasFormError.value = true
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
@@ -686,7 +696,7 @@ const handleDownloadTicket = () => {
                 <line x1="12" y1="16" x2="12" y2="12" />
                 <line x1="12" y1="8" x2="12.01" y2="8" />
               </svg>
-              <span>Maksimal pemesanan 7 hari ke depan</span>
+              <span>Minimal esok hari, maksimal 7 hari ke depan</span>
             </div>
             <p v-if="errors.tanggal" class="text-xs text-[#DC2626] flex items-center gap-1 mt-1.5 font-medium">
               <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">

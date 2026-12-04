@@ -120,7 +120,11 @@ const rescheduleForm = ref({
   previousKeluhan: ''
 })
 
-const rescheduleMinDate = computed(() => getTodayDateStr())
+const rescheduleMinDate = computed(() => {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  return formatLocalDate(d)
+})
 const rescheduleMaxDate = computed(() => {
   const d = new Date()
   d.setDate(d.getDate() + 7)
@@ -171,9 +175,13 @@ const selectRescheduleOption = (opt) => {
 
 const openRescheduleModal = async () => {
   const current = upcomingSchedule.value
+  const defaultDate =
+    current.rawTanggal && current.rawTanggal >= rescheduleMinDate.value
+      ? current.rawTanggal
+      : rescheduleMinDate.value
   rescheduleError.value = ''
   rescheduleForm.value = {
-    tanggal: current.rawTanggal || getTodayDateStr(),
+    tanggal: defaultDate,
     dokterUserId: current.dokterUserId || '',
     jam: current.jam || '',
     alasan: '',
@@ -224,6 +232,10 @@ const saveReschedule = async () => {
   }
   if (!targetTanggal) {
     rescheduleError.value = 'Tanggal kunjungan baru wajib dipilih.'
+    return
+  }
+  if (targetTanggal < rescheduleMinDate.value) {
+    rescheduleError.value = 'Ubah jadwal kunjungan minimal untuk esok hari.'
     return
   }
   if (!targetDokterId) {
