@@ -16,7 +16,7 @@ Dokumen ini memetakan seluruh endpoint REST API backend Laravel (`backend/routes
 | `POST` | `/register` | `/v1/register` | Registrasi akun pasien baru & generate No. RM | `{ nik, nama, nowa, email, tgllahir, jeniskelamin, alamat, password, password_confirmation }` |
 | `POST` | `/login` | `/v1/login` | Login terpisah per role + reCAPTCHA v2 | Pasien: `{ nik, password, recaptcha_token }` • Admin/Dokter: `{ email, password, recaptcha_token }` |
 | `POST` | `/verify-otp` | `/v1/verify-otp` | Verifikasi OTP 6-digit email pasien untuk mendapatkan JWT | `{ nik, otp }` |
-| `POST` | `/resend-otp` | `/v1/resend-otp` | Kirim ulang kode OTP ke email terdaftar | `{ nik }` |
+| `POST` | `/resend-otp` | `/v1/resend-otp` | Kirim ulang kode OTP ke email terdaftar | `{ otp_session_id }` |
 
 ---
 

@@ -1217,6 +1217,18 @@ class PasienSeeder extends Seeder
                 'user_createdat' => $now,
                 'user_updatedat' => $now,
             ],
+            [
+                'user_id' => 'USR-PAS-0101',
+                'user_role' => 'pasien',
+                'user_nama' => 'Jake Sim',
+                'user_nik' => '3179093398983928',
+                'user_nowa' => '081215112002',
+                'user_email' => 'jakesim0067@gmail.com',
+                'user_password' => $password,
+                'user_status' => 'aktif',
+                'user_createdat' => $now,
+                'user_updatedat' => $now,
+            ],
         ];
 
         // Insert in chunks of 50 to avoid query payload limits
@@ -2424,6 +2436,18 @@ class PasienSeeder extends Seeder
                 'pasien_goldarah' => 'O',
                 'pasien_alergiobat' => null,
                 'pasien_poli_id' => 2,
+            ],
+            [
+                'pasien_user_id' => 'USR-PAS-0101',
+                'pasien_role' => 'pasien',
+                'pasien_norm' => 'RM-2026-0101',
+                'pasien_jeniskelamin' => 'Laki-laki',
+                'pasien_tgllahir' => '2002-11-15',
+                'pasien_alamat' => 'Jl. Kemang Raya No. 15, Mampang Prapatan, Jakarta Selatan',
+                'pasien_nobpjs' => '0002002111501',
+                'pasien_goldarah' => 'O',
+                'pasien_alergiobat' => null,
+                'pasien_poli_id' => 1,
             ],
         ];
 

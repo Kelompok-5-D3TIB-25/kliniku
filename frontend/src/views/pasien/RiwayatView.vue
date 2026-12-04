@@ -326,8 +326,8 @@ const downloadResume = () => {
           class="bg-white rounded-[16px] border border-[#F4E2EB] shadow-[0_2px_12px_rgba(109,49,79,0.03)] p-4 flex flex-col gap-3 transition-all duration-150 hover:shadow-[0_4px_16px_rgba(109,49,79,0.07)]"
         >
           <!-- 1. Header Kartu: Tanggal Kunjungan & Status Selesai -->
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2 text-[#2D2428] text-[13px] font-medium">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 text-[#2D2428] text-[13px] font-medium min-w-0">
               <!-- Calendar Icon -->
               <svg
                 class="w-4 h-4 text-[#4A3B42] shrink-0"
@@ -343,17 +343,17 @@ const downloadResume = () => {
                 <line x1="8" y1="2" x2="8" y2="6" />
                 <line x1="3" y1="10" x2="21" y2="10" />
               </svg>
-              <span>{{ visit.tanggal }}</span>
+              <span class="break-words">{{ visit.tanggal }}</span>
             </div>
 
             <!-- Badge Status Hijau Selesai -->
-            <span class="bg-[#DCFCE7] text-[#16A34A] text-[11.5px] font-bold px-2.5 py-0.5 rounded-md leading-normal tracking-wide">
+            <span class="bg-[#DCFCE7] text-[#16A34A] text-[11.5px] font-bold px-2.5 py-0.5 rounded-md leading-normal tracking-wide shrink-0">
               {{ visit.status }}
             </span>
           </div>
 
           <!-- 2. Sub-Card Merah Muda: Poli & Dokter -->
-          <div class="bg-[#FDEBF3] rounded-[12px] p-3 flex items-center gap-3">
+          <div class="bg-[#FDEBF3] rounded-[12px] p-3 flex items-start gap-3">
             <!-- Stethoscope Icon Box -->
             <div class="w-10 h-10 rounded-[10px] bg-white flex items-center justify-center shrink-0 shadow-[0_1px_4px_rgba(109,49,79,0.06)]">
               <svg
@@ -371,11 +371,11 @@ const downloadResume = () => {
               </svg>
             </div>
 
-            <div class="flex flex-col min-w-0">
-              <h2 class="text-[#1F1A1D] text-[14.5px] font-extrabold leading-tight truncate">
+            <div class="flex flex-col min-w-0 flex-1">
+              <h2 class="text-[#1F1A1D] text-[14.5px] font-extrabold leading-snug break-words">
                 {{ visit.poli }}
               </h2>
-              <span class="text-[#65585E] text-[12px] font-medium leading-normal mt-0.5 truncate">
+              <span class="text-[#65585E] text-[12px] font-medium leading-normal mt-0.5 break-words">
                 {{ visit.dokter }}
               </span>
             </div>
@@ -386,7 +386,7 @@ const downloadResume = () => {
             <span class="text-[11px] font-bold text-[#7E7379] tracking-wider uppercase">
               DIAGNOSA RINGKAS
             </span>
-            <p class="text-[13.5px] font-bold text-[#1F1A1D] m-0 leading-snug">
+            <p class="text-[13.5px] font-bold text-[#1F1A1D] m-0 leading-snug break-words">
               {{ visit.diagnosa }}
             </p>
           </div>

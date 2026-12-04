@@ -574,25 +574,25 @@ const confirmLogout = async () => {
             <span class="text-[17px] font-black tracking-tight leading-none whitespace-nowrap">{{ activePatient.noAntrean }}</span>
           </div>
 
-          <div class="flex flex-col">
+          <div class="flex flex-col min-w-0">
             <div class="flex flex-wrap items-center gap-2 mb-1">
               <span class="bg-[#FFE4EE] text-[#9F1239] text-[11px] font-extrabold px-2.5 py-0.5 rounded-full flex items-center gap-1.5">
                 <span class="w-1.5 h-1.5 rounded-full bg-[#E11D48] animate-ping"></span>
                 <span>{{ activePatient.status }}</span>
               </span>
 
-              <span class="text-[11.5px] text-[#7E7379] font-mono">
+              <span class="text-[11.5px] text-[#7E7379] font-mono break-all">
                 NIK: {{ activePatient.nik }}
               </span>
             </div>
 
-            <h2 class="text-[18px] font-extrabold text-[#1F1A1D] m-0 leading-tight">
+            <h2 class="text-[18px] font-extrabold text-[#1F1A1D] m-0 leading-tight break-words">
               {{ activePatient.nama }} ({{ activePatient.usia }})
             </h2>
 
             <div class="flex items-start gap-1.5 text-[12.5px] text-[#6D314F] bg-[#FFF2F7] px-3 py-1.5 rounded-[8px] border border-[#FADCEB] mt-2 max-w-2xl">
-              <span class="font-extrabold text-[#E11D48]">!</span>
-              <span class="leading-snug">
+              <span class="font-extrabold text-[#E11D48] shrink-0">!</span>
+              <span class="leading-snug break-words min-w-0">
                 <strong>Keluhan awal pasien:</strong> {{ activePatient.keluhanAwal }}
               </span>
             </div>

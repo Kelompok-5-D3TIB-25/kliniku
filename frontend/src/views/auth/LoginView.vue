@@ -15,6 +15,8 @@ const isSubmitting = ref(false)
 const logoSrc = ref(logoKliniku)
 const logoLoadError = ref(false)
 const showRegisterCompletedToast = ref(false)
+const successToastTitle = ref('Registrasi Berhasil!')
+const successToastMessage = ref('Akun Anda telah aktif, silakan masuk dengan NIK dan kata sandi')
 
 const handleLogoError = () => {
   if (logoSrc.value !== '/logo-kliniku.png') {
@@ -70,8 +72,18 @@ const resetRecaptchaWidget = () => {
 onMounted(() => {
   try {
     if (sessionStorage.getItem('kliniku_register_completed')) {
+      successToastTitle.value = 'Registrasi Berhasil!'
+      successToastMessage.value = 'Akun Anda telah aktif, silakan masuk dengan NIK dan kata sandi'
       showRegisterCompletedToast.value = true
       sessionStorage.removeItem('kliniku_register_completed')
+      setTimeout(() => {
+        showRegisterCompletedToast.value = false
+      }, 5000)
+    } else if (sessionStorage.getItem('kliniku_reset_completed')) {
+      successToastTitle.value = 'Kata Sandi Diperbarui!'
+      successToastMessage.value = 'Silakan masuk menggunakan NIK dan kata sandi baru Anda'
+      showRegisterCompletedToast.value = true
+      sessionStorage.removeItem('kliniku_reset_completed')
       setTimeout(() => {
         showRegisterCompletedToast.value = false
       }, 5000)
@@ -242,9 +254,9 @@ const handleSubmit = async () => {
   }
 }
 
-// Fallback jika lupa kata sandi diklik
+// Navigasi ke halaman Lupa Kata Sandi (input NIK & Email)
 const handleForgotPassword = () => {
-  alert('Fitur pemulihan kata sandi dapat dilakukan melalui layanan bantuan 0800-1-KLINIK atau hubungi admin.')
+  router.push('/lupa-kata-sandi')
 }
 </script>
 
@@ -270,10 +282,10 @@ const handleForgotPassword = () => {
           </div>
           <div class="flex flex-col min-w-0 text-left">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-[12.5px] font-extrabold text-[#1F1A1D] whitespace-nowrap">Registrasi Berhasil!</span>
+              <span class="text-[12.5px] font-extrabold text-[#1F1A1D] whitespace-nowrap">{{ successToastTitle }}</span>
               <span class="px-2 py-0.2 bg-[#EAFBF3] text-[#059669] text-[9.5px] font-bold rounded-full whitespace-nowrap">Akun Aktif</span>
             </div>
-            <span class="text-[11.5px] text-[#5C5257] leading-tight mt-0.5 break-words">Akun Anda telah aktif, silakan masuk dengan NIK dan kata sandi</span>
+            <span class="text-[11.5px] text-[#5C5257] leading-tight mt-0.5 break-words">{{ successToastMessage }}</span>
           </div>
         </div>
 

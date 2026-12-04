@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
 import api, { adminApi } from '@/services/api'
+import { downloadVisitReportPdf, downloadVisitReportExcel } from '@/utils/reportExport'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
 
@@ -47,7 +48,8 @@ const itemsPerPage = 10
 const poliList = ref([])
 const allVisits = ref([])
 const isLoadingReport = ref(false)
-const isExportingCsv = ref(false)
+const isExportingPdf = ref(false)
+const isExportingExcel = ref(false)
 const isLoggingOut = ref(false)
 
 // Ekstrak pesan error dari response API
@@ -261,109 +263,97 @@ const triggerToast = (title, message, tag = 'Notifikasi', type = 'success') => {
   }, 3500)
 }
 
-// Aksi Unduh PDF Resmi (Cetak Browser)
-const unduhPdf = () => {
-  triggerToast(
-    'Laporan PDF Siap Dicetak!',
-    'Membuka dialog cetak PDF laporan kunjungan.',
-    'Unduh PDF'
-  )
-  setTimeout(() => {
-    window.print()
-  }, 400)
+const formatTanggalFilterIndo = (dateStr) => {
+  if (!dateStr) return 'Semua Tanggal'
+  const parsed = new Date(`${String(dateStr).slice(0, 10)}T00:00:00`)
+  if (Number.isNaN(parsed.getTime())) return String(dateStr)
+  return parsed.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
 }
 
-// Escape nilai sel CSV secara aman
-const escapeCsvCell = (val) => {
-  const str = String(val ?? '-')
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`
+const buildExportPayload = () => {
+  const selectedPoli =
+    filterPoli.value === 'Semua'
+      ? 'Semua Poli (Semua Departemen)'
+      : poliList.value.find((p) => String(p.id) === String(filterPoli.value))?.nama || String(filterPoli.value)
+
+  const exportedAt =
+    new Date().toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }) + ' WIB'
+
+  return {
+    visits: filteredVisits.value,
+    filters: {
+      rawTanggal: filterTanggal.value || getTodayDateStr(),
+      tanggalLabel: formatTanggalFilterIndo(filterTanggal.value),
+      poliLabel: selectedPoli,
+      statusLabel: filterStatus.value === 'Semua' ? 'Semua Status Pelayanan' : filterStatus.value,
+      searchQuery: searchQuery.value.trim(),
+    },
+    summary: {
+      total: totalKunjungan.value,
+      selesai: totalSelesai.value,
+      batal: totalBatal.value,
+    },
+    adminName: adminUser.value.nama || 'Admin Loket',
+    exportedAt,
+    logoUrl: logoKliniku,
   }
-  return str
 }
 
-// Aksi Unduh Excel (.xlsx) / CSV dari Endpoint Backend GET /admin/laporan-kunjungan/export (atau hasil filter grup lokal)
-const unduhExcel = async () => {
-  if (isExportingCsv.value) return
-  isExportingCsv.value = true
+// Aksi Unduh PDF Resmi (.pdf terformat formal A4 Landscape)
+const unduhPdf = async () => {
+  if (isExportingPdf.value) return
+  isExportingPdf.value = true
 
   try {
-    const needsClientCsv =
-      Boolean(searchQuery.value.trim()) ||
-      filterStatus.value === 'Sedang Menunggu' ||
-      filterStatus.value === 'Batal / Dilewati'
-
-    let blob
-    if (needsClientCsv) {
-      const headers = [
-        'No',
-        'Tanggal',
-        'Waktu',
-        'No. Antrean',
-        'No. RM',
-        'NIK',
-        'Nama Pasien',
-        'Usia',
-        'Tanggal Lahir',
-        'Jenis Kelamin',
-        'Poli',
-        'Dokter',
-        'Jenis Pendaftaran',
-        'Status',
-      ]
-      const csvRows = [
-        headers.map(escapeCsvCell).join(','),
-        ...filteredVisits.value.map((row, i) =>
-          [
-            i + 1,
-            row.tanggal || '-',
-            row.waktu,
-            row.noAntrean,
-            row.norm,
-            row.nik,
-            row.nama,
-            row.usia,
-            row.tanggalLahir || '-',
-            row.jenisKelamin,
-            row.poli,
-            row.dokter,
-            row.pendaftaran,
-            row.status,
-          ]
-            .map(escapeCsvCell)
-            .join(',')
-        ),
-      ]
-      blob = new Blob(['\uFEFF' + csvRows.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-    } else {
-      const params = buildReportFilterParams()
-      const res = await adminApi.exportVisitReportCsv(params)
-      blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' })
-    }
-
-    const url = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.setAttribute('download', `rekap-kunjungan-kliniku-${filterTanggal.value || 'laporan'}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    window.URL.revokeObjectURL(url)
-
+    const filename = await downloadVisitReportPdf(buildExportPayload())
     triggerToast(
-      'Laporan CSV/Excel Berhasil Diunduh!',
-      'File rekap kunjungan resmi berhasil diunduh.',
-      'Unduh Excel'
+      'Laporan PDF Berhasil Diunduh!',
+      `File ${filename} berisi ${filteredVisits.value.length} data terfilter siap dibuka atau dicetak.`,
+      'Unduh PDF'
     )
   } catch (err) {
     triggerToast(
-      'Gagal Mengunduh Laporan',
-      extractApiError(err, 'Tidak dapat mengekspor laporan kunjungan dari server.'),
+      'Gagal Membuat PDF',
+      err?.message || 'Tidak dapat membuat file PDF laporan kunjungan.',
       'Error',
       'warning'
     )
   } finally {
-    isExportingCsv.value = false
+    isExportingPdf.value = false
+  }
+}
+
+// Aksi Unduh Excel (.xlsx) Resmi sesuai filter & pencarian aktif
+const unduhExcel = async () => {
+  if (isExportingExcel.value) return
+  isExportingExcel.value = true
+
+  try {
+    const filename = downloadVisitReportExcel(buildExportPayload())
+    triggerToast(
+      'Laporan Excel (.xlsx) Berhasil Diunduh!',
+      `File ${filename} berisi ${filteredVisits.value.length} data kunjungan terfilter.`,
+      'Unduh Excel'
+    )
+  } catch (err) {
+    triggerToast(
+      'Gagal Mengunduh Excel',
+      err?.message || 'Tidak dapat membuat file Excel (.xlsx) laporan kunjungan.',
+      'Error',
+      'warning'
+    )
+  } finally {
+    isExportingExcel.value = false
   }
 }
 
@@ -710,7 +700,8 @@ const confirmLogout = async () => {
               <button
                 type="button"
                 @click="unduhPdf"
-                class="bg-white hover:bg-[#FFF7FA] border border-[#F2CEDD] text-[#55464D] px-3.5 py-1.5 rounded-[10px] text-[12px] font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
+                :disabled="isExportingPdf"
+                class="bg-white hover:bg-[#FFF7FA] border border-[#F2CEDD] text-[#55464D] px-3.5 py-1.5 rounded-[10px] text-[12px] font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors disabled:opacity-70 disabled:cursor-not-allowed"
               >
                 <svg class="w-3.5 h-3.5 text-[#BE123C]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -718,14 +709,14 @@ const confirmLogout = async () => {
                   <line x1="16" y1="13" x2="8" y2="13" />
                   <line x1="16" y1="17" x2="8" y2="17" />
                 </svg>
-                <span>Unduh PDF (Resmi)</span>
+                <span>{{ isExportingPdf ? 'Membuat PDF...' : 'Unduh PDF (Resmi)' }}</span>
               </button>
 
               <!-- Tombol Unduh Excel (.xlsx) -->
               <button
                 type="button"
                 @click="unduhExcel"
-                :disabled="isExportingCsv"
+                :disabled="isExportingExcel"
                 class="bg-[#6D314F] hover:bg-[#55233C] text-white px-3.5 py-1.5 rounded-[10px] text-[12px] font-bold flex items-center gap-1.5 cursor-pointer shadow-xs border-0 transition-colors disabled:opacity-70 disabled:cursor-not-allowed"
               >
                 <svg class="w-3.5 h-3.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -735,7 +726,7 @@ const confirmLogout = async () => {
                   <line x1="8" y1="17" x2="16" y2="17" />
                   <polyline points="10 9 9 9 8 9" />
                 </svg>
-                <span>Unduh Excel (.xlsx)</span>
+                <span>{{ isExportingExcel ? 'Membuat Excel...' : 'Unduh Excel (.xlsx)' }}</span>
               </button>
             </div>
           </div>

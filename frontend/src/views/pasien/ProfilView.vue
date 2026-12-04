@@ -493,7 +493,7 @@ const handleCallClinic = () => {
       </div>
 
       <!-- 2. Nama Lengkap Pasien -->
-      <h1 class="text-[20px] font-extrabold text-[#1F1A1D] mb-5 tracking-[-0.2px] text-center">
+      <h1 class="text-[20px] font-extrabold text-[#1F1A1D] mb-5 tracking-[-0.2px] text-center break-words max-w-full px-2">
         {{ profil.namaLengkap }}
       </h1>
 
@@ -567,9 +567,9 @@ const handleCallClinic = () => {
                   <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
                 </svg>
               </div>
-              <div class="flex flex-col min-w-0">
+              <div class="flex flex-col min-w-0 flex-1">
                 <span class="text-[11.5px] font-bold text-[#1F1A1D] leading-tight">Email Aktif</span>
-                <span class="text-[13px] font-medium text-[#1F1A1D] leading-normal mt-0.5 truncate">{{ profil.email }}</span>
+                <span class="text-[13px] font-medium text-[#1F1A1D] leading-normal mt-0.5 break-all">{{ profil.email }}</span>
               </div>
             </div>
 
@@ -604,9 +604,9 @@ const handleCallClinic = () => {
                   <circle cx="12" cy="10" r="3" />
                 </svg>
               </div>
-              <div class="flex flex-col min-w-0">
+              <div class="flex flex-col min-w-0 flex-1">
                 <span class="text-[11.5px] font-bold text-[#1F1A1D] leading-tight">Alamat Domisili</span>
-                <span class="text-[12.5px] font-medium text-[#1F1A1D] leading-snug mt-0.5">{{ profil.alamat }}</span>
+                <span class="text-[12.5px] font-medium text-[#1F1A1D] leading-snug mt-0.5 break-words">{{ profil.alamat }}</span>
               </div>
             </div>
           </div>
