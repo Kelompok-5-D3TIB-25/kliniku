@@ -67,5 +67,17 @@ class AppServiceProvider extends ServiceProvider
                 ], 429, $headers);
             });
         });
+
+        // 5. Forgot Password / Reset Rate Limiter (5 attempts per minute per NIK/Email + IP)
+        RateLimiter::for('forgot_password', function (Request $request) {
+            $identity = trim((string) ($request->input('nik') ?? $request->input('email') ?? $request->input('reset_session_id', '')));
+            $key = 'forgot_password|' . Str::transliterate(Str::lower($identity)) . '|' . $request->ip();
+            return Limit::perMinute(5)->by($key)->response(function (Request $request, array $headers) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Terlalu banyak permintaan reset kata sandi. Silakan tunggu 1 menit sebelum mencoba kembali.',
+                ], 429, $headers);
+            });
+        });
     }
 }

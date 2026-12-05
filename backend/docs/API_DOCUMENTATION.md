@@ -101,6 +101,10 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 | **US-01** | Login Pasien (NIK) & Admin/Dokter (Email) + reCAPTCHA v2 | `POST` | `/login`, `/auth/login` | Publik (`throttle:login`) |
 | **US-01** | Verifikasi Email OTP 6-Digit & Terbit JWT | `GET\|POST` | `/verify-otp`, `/auth/verify-otp` | Publik (`throttle:otp`) |
 | **US-01** | Kirim Ulang Kode OTP Email | `POST` | `/resend-otp`, `/auth/resend-otp` | Publik (`throttle:otp_resend`) |
+| **US-01** | Lupa Kata Sandi (Kirim OTP Reset via Email) | `POST` | `/forgot-password`, `/auth/forgot-password` | Publik (`throttle:forgot_password`) |
+| **US-01** | Kirim Ulang Kode OTP Reset Kata Sandi | `POST` | `/forgot-password/resend-otp`, `/auth/forgot-password/resend-otp` | Publik (`throttle:otp_resend`) |
+| **US-01** | Verifikasi OTP Reset Kata Sandi & Terbit Reset Token | `POST` | `/forgot-password/verify-otp`, `/auth/forgot-password/verify-otp` | Publik (`throttle:otp`) |
+| **US-01** | Simpan Kata Sandi Baru (Reset Password) | `POST` | `/reset-password`, `/auth/reset-password` | Publik (`throttle:forgot_password`) |
 | **US-01** | Ambil Profil Pengguna Login | `GET` | `/me`, `/auth/me` | `jwt.auth` |
 | **US-01** | Edit Profil Pengguna Login | `PUT` | `/me`, `/auth/me` | `jwt.auth` |
 | **US-01** | Ganti Kata Sandi Pengguna Login | `PUT` | `/me/password`, `/auth/me/password` | `jwt.auth` |
@@ -430,6 +434,81 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 }
 ```
 - **Logout**: `POST /api/v1/logout` *(alias: `/api/logout`)* -> `200 OK`.
+
+---
+
+#### 3.1.9 Lupa Kata Sandi & Reset Password via SMTP Email OTP
+Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Google reCAPTCHA v2**, lalu memverifikasi **6 digit OTP SMTP** sebelum menerbitkan one-time `reset_token` untuk mengganti kata sandi.
+
+1. **Permintaan OTP Reset Sandi**: `POST /api/v1/forgot-password` *(alias: `/api/forgot-password`, `/api/auth/forgot-password`)*
+```json
+{
+  "nik": "3179093398983928",
+  "email": "jakesim0067@gmail.com",
+  "recaptcha_token": "03AFcWeA..."
+}
+```
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Kode OTP reset kata sandi telah dikirimkan ke email j***7@gmail.com.",
+  "data": {
+    "reset_session_id": "rst_a1b2c3d4e5f6...",
+    "channel": "email",
+    "masked_email": "j***7@gmail.com",
+    "expires_in": 300
+  }
+}
+```
+- **Catatan Error**: Kombinasi NIK/email tidak cocok atau validasi gagal mengembalikan `422`; akun nonaktif mengembalikan `403`.
+
+2. **Kirim Ulang OTP Reset Sandi**: `POST /api/v1/forgot-password/resend-otp` *(alias: `/api/forgot-password/resend-otp`)*
+```json
+{
+  "reset_session_id": "rst_a1b2c3d4e5f6..."
+}
+```
+- Mengirimkan OTP baru lewat SMTP (`200 OK` dengan `reset_session_id` baru), atau `410 Gone` bila sesi sudah kedaluwarsa.
+
+3. **Verifikasi OTP Reset Sandi**: `POST /api/v1/forgot-password/verify-otp` *(alias: `/api/forgot-password/verify-otp`)*
+```json
+{
+  "reset_session_id": "rst_a1b2c3d4e5f6...",
+  "otp_code": "654321"
+}
+```
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Verifikasi OTP berhasil. Silakan buat kata sandi baru Anda.",
+  "data": {
+    "status": "verified",
+    "reset_session_id": "rst_a1b2c3d4e5f6...",
+    "reset_token": "9e4f...",
+    "expires_in": 600
+  }
+}
+```
+- OTP bersifat sekali pakai (langsung dihapus setelah valid) dan terkunci setelah 5 kali percobaan salah (`422`), atau `410` jika sesi kedaluwarsa.
+
+4. **Simpan Kata Sandi Baru**: `POST /api/v1/reset-password` *(alias: `/api/reset-password`)*
+```json
+{
+  "reset_session_id": "rst_a1b2c3d4e5f6...",
+  "reset_token": "9e4f...",
+  "password": "PasswordBaru123!",
+  "password_confirmation": "PasswordBaru123!"
+}
+```
+- **Response Berhasil (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Kata sandi Anda berhasil direset. Silakan masuk dengan kata sandi baru."
+}
+```
 
 ---
 
