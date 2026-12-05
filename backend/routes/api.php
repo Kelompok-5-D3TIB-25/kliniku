@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\DokterPoliController;
 use App\Http\Controllers\Api\LaporanController;
 use App\Http\Controllers\Api\LoginController;
 use App\Http\Controllers\Api\LoketController;
+use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\PatientMedicalRecordController;
 use App\Http\Controllers\Api\QueueTrackerController;
 use App\Http\Controllers\Api\RegisterController;
@@ -41,6 +42,21 @@ $registerApiRoutes = function (): void {
     Route::middleware('throttle:otp_resend')->group(function () {
         Route::post('/resend-otp', [LoginController::class, 'resendOtp']);
         Route::post('/auth/resend-otp', [LoginController::class, 'resendOtp']);
+        Route::post('/forgot-password/resend-otp', [PasswordResetController::class, 'resendOtp']);
+        Route::post('/auth/forgot-password/resend-otp', [PasswordResetController::class, 'resendOtp']);
+    });
+
+    // Forgot Password & OTP Reset via Email SMTP (Protected by reCAPTCHA & Rate Limiter)
+    Route::middleware('throttle:forgot_password')->group(function () {
+        Route::post('/forgot-password', [PasswordResetController::class, 'forgotPassword']);
+        Route::post('/auth/forgot-password', [PasswordResetController::class, 'forgotPassword']);
+        Route::post('/reset-password', [PasswordResetController::class, 'resetPassword']);
+        Route::post('/auth/reset-password', [PasswordResetController::class, 'resetPassword']);
+    });
+
+    Route::middleware('throttle:otp')->group(function () {
+        Route::post('/forgot-password/verify-otp', [PasswordResetController::class, 'verifyOtp']);
+        Route::post('/auth/forgot-password/verify-otp', [PasswordResetController::class, 'verifyOtp']);
     });
 
     // Booking & Quota Engine Public Endpoints (US-03)
