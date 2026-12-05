@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api, { pasienApi } from '@/services/api'
+import { downloadTicketPdf } from '@/utils/ticketPdf'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
 
@@ -188,9 +189,11 @@ const errors = ref({
 const showToast = ref(false)
 const toastMessage = ref('')
 
-// Rentang Tanggal (Hari ini s/d 7 hari ke depan)
+// Rentang Tanggal (Minimal esok hari H+1 s/d maksimal 7 hari ke depan)
 const minDate = computed(() => {
-  return formatLocalDate(new Date())
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  return formatLocalDate(d)
 })
 
 const maxDate = computed(() => {
@@ -378,6 +381,14 @@ const handleToStep2 = async () => {
     return
   }
 
+  if (selectedDate.value < minDate.value) {
+    errors.value.tanggal = true
+    formErrorMessage.value = 'Pemesanan janji temu online minimal untuk esok hari.'
+    hasFormError.value = true
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+
   hasFormError.value = false
   formErrorMessage.value = ''
 
@@ -474,14 +485,25 @@ const handleBuatJanjiUlang = () => {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-// Download E-Tiket: Notifikasi Toast & Print
+// Download E-Tiket sebagai file PDF 1 halaman yang rapi
 const handleDownloadTicket = () => {
-  toastMessage.value = 'E-Tiket berhasil diunduh!'
+  downloadTicketPdf({
+    nomorAntrean: bookingResult.value?.nomorAntrean || '-',
+    kodeRegistrasi: bookingResult.value?.kodeRegistrasi || '-',
+    namaPasien: bookingResult.value?.pasienNama || activeUser.value?.namaLengkap || 'Pasien',
+    tanggal: bookingResult.value?.tanggalFormatted || bookingResult.value?.tanggal || '-',
+    dokter: bookingResult.value?.dokter || '-',
+    poli: bookingResult.value?.poli || '-',
+    jamPraktek: bookingResult.value?.jamPraktek || '-',
+    lokasiRuang: bookingResult.value?.lokasiRuang || bookingResult.value?.poli || '-',
+    keluhan: bookingResult.value?.keluhanAwal || '',
+  })
+
+  toastMessage.value = 'E-Tiket PDF berhasil diunduh!'
   showToast.value = true
   setTimeout(() => {
     showToast.value = false
-    window.print()
-  }, 900)
+  }, 3500)
 }
 </script>
 
@@ -686,7 +708,7 @@ const handleDownloadTicket = () => {
                 <line x1="12" y1="16" x2="12" y2="12" />
                 <line x1="12" y1="8" x2="12.01" y2="8" />
               </svg>
-              <span>Maksimal pemesanan 7 hari ke depan</span>
+              <span>Minimal esok hari, maksimal 7 hari ke depan</span>
             </div>
             <p v-if="errors.tanggal" class="text-xs text-[#DC2626] flex items-center gap-1 mt-1.5 font-medium">
               <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -761,18 +783,18 @@ const handleDownloadTicket = () => {
                 <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
               </svg>
             </div>
-            <div class="flex flex-col">
-              <span class="text-[11px] font-extrabold text-[#6D314F] uppercase tracking-wider">
+            <div class="flex flex-col min-w-0">
+              <span class="text-[11px] font-extrabold text-[#6D314F] uppercase tracking-wider break-words">
                 {{ selectedPoliObj?.nama }}
               </span>
-              <h3 class="text-base font-extrabold text-[#1F1A1D] m-0 leading-tight">
+              <h3 class="text-base font-extrabold text-[#1F1A1D] m-0 leading-snug break-words">
                 {{ selectedDoctorObj?.nama }}
               </h3>
-              <div class="text-xs text-green-700 font-medium flex items-center gap-1.5 mt-0.5">
-                <svg class="w-3.5 h-3.5 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <div class="text-xs text-green-700 font-medium flex items-start gap-1.5 mt-0.5">
+                <svg class="w-3.5 h-3.5 text-green-600 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                <span>SIP Terverifikasi • {{ quotaInfo?.remaining !== undefined ? `Sisa Kuota: ${quotaInfo.remaining}` : 'Kuota Tersedia' }}</span>
+                <span class="break-words">SIP Terverifikasi • {{ quotaInfo?.remaining !== undefined ? `Sisa Kuota: ${quotaInfo.remaining}` : 'Kuota Tersedia' }}</span>
               </div>
             </div>
           </div>
@@ -782,53 +804,53 @@ const handleDownloadTicket = () => {
           <!-- Grid 2x2 Detail Janji Temu -->
           <div class="grid grid-cols-2 gap-2.5">
             <!-- Box Poli Tujuan -->
-            <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3 flex flex-col gap-1">
+            <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3 flex flex-col gap-1 min-w-0">
               <span class="text-[10px] font-bold text-[#6D314F] tracking-wider uppercase">POLI TUJUAN</span>
-              <div class="flex items-center gap-1.5 text-xs font-bold text-[#1F1A1D]">
-                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <div class="flex items-start gap-1.5 text-xs font-bold text-[#1F1A1D] min-w-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M3 21h18" />
                   <path d="M5 21V7l8-4v18" />
                   <path d="M19 21V11l-6-4" />
                 </svg>
-                <span class="truncate">{{ selectedPoliObj?.nama }}</span>
+                <span class="break-words leading-snug min-w-0">{{ selectedPoliObj?.nama }}</span>
               </div>
             </div>
 
             <!-- Box Tanggal Kunjungan -->
-            <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3 flex flex-col gap-1">
+            <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3 flex flex-col gap-1 min-w-0">
               <span class="text-[10px] font-bold text-[#6D314F] tracking-wider uppercase">TANGGAL KUNJUNGAN</span>
-              <div class="flex items-center gap-1.5 text-xs font-bold text-[#1F1A1D]">
-                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <div class="flex items-start gap-1.5 text-xs font-bold text-[#1F1A1D] min-w-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
                   <line x1="16" y1="2" x2="16" y2="6" />
                   <line x1="8" y1="2" x2="8" y2="6" />
                   <line x1="3" y1="10" x2="21" y2="10" />
                 </svg>
-                <span class="truncate">{{ formatDateIndo(selectedDate) }}</span>
+                <span class="break-words leading-snug min-w-0">{{ formatDateIndo(selectedDate) }}</span>
               </div>
             </div>
 
             <!-- Box Estimasi Waktu Praktek -->
-            <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3 flex flex-col gap-1">
+            <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3 flex flex-col gap-1 min-w-0">
               <span class="text-[10px] font-bold text-[#6D314F] tracking-wider uppercase">ESTIMASI WAKTU PRAKTEK</span>
-              <div class="flex items-center gap-1.5 text-xs font-bold text-[#1F1A1D]">
-                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <div class="flex items-start gap-1.5 text-xs font-bold text-[#1F1A1D] min-w-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="10" />
                   <polyline points="12 6 12 12 16 14" />
                 </svg>
-                <span class="truncate">{{ selectedDoctorObj?.jamPraktek }}</span>
+                <span class="break-words leading-snug min-w-0">{{ selectedDoctorObj?.jamPraktek }}</span>
               </div>
             </div>
 
             <!-- Box Lokasi Ruang -->
-            <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3 flex flex-col gap-1">
+            <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3 flex flex-col gap-1 min-w-0">
               <span class="text-[10px] font-bold text-[#6D314F] tracking-wider uppercase">LOKASI RUANG</span>
-              <div class="flex items-center gap-1.5 text-xs font-bold text-[#1F1A1D]">
-                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <div class="flex items-start gap-1.5 text-xs font-bold text-[#1F1A1D] min-w-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M18 20V6a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v14" />
                   <path d="M2 20h20" />
                 </svg>
-                <span class="truncate">{{ selectedDoctorObj?.lokasiRuang }}</span>
+                <span class="break-words leading-snug min-w-0">{{ selectedDoctorObj?.lokasiRuang }}</span>
               </div>
             </div>
           </div>
@@ -836,7 +858,7 @@ const handleDownloadTicket = () => {
           <!-- Box Keluhan Awal Pasien -->
           <div class="bg-[#FFF2F7] border border-[#FADCEB] rounded-xl p-3 flex flex-col gap-1 mt-2.5">
             <span class="text-[10px] font-bold text-[#6D314F] tracking-wider uppercase">KELUHAN AWAL PASIEN</span>
-            <p class="text-xs font-semibold text-[#1F1A1D] m-0 italic leading-relaxed">
+            <p class="text-xs font-semibold text-[#1F1A1D] m-0 italic leading-relaxed break-words">
               "{{ keluhanAwal }}"
             </p>
           </div>
@@ -903,14 +925,14 @@ const handleDownloadTicket = () => {
         <!-- Kartu E-Tiket Putih -->
         <div id="e-ticket-card" class="rounded-2xl shadow-sm border border-[#E5D2DC] bg-white overflow-hidden my-3">
           <!-- Strip Header Ungu Plum -->
-          <div class="bg-[#8C4B6A] text-white px-4 py-3 flex justify-between items-center text-xs font-bold tracking-wide">
+          <div class="bg-[#8C4B6A] text-white px-4 py-3 flex flex-wrap justify-between items-center gap-2 text-xs font-bold tracking-wide">
             <div class="flex items-center gap-1.5">
-              <svg class="w-4 h-4 text-green-300" viewBox="0 0 24 24" fill="currentColor">
+              <svg class="w-4 h-4 text-green-300 shrink-0" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
               </svg>
               <span>E-TIKET RESMI TERDAFTAR</span>
             </div>
-            <span class="font-mono text-[11px] tracking-wider">{{ bookingResult.kodeRegistrasi }}</span>
+            <span class="font-mono text-[11px] tracking-wider break-all">{{ bookingResult.kodeRegistrasi }}</span>
           </div>
 
           <!-- Bagian QR Code -->
@@ -1002,44 +1024,44 @@ const handleDownloadTicket = () => {
 
           <!-- Rincian Detail E-Tiket -->
           <div class="p-4 space-y-2.5 text-xs bg-white">
-            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-              <span class="text-[#7E7379] flex items-center gap-1.5">
-                <svg class="w-3.5 h-3.5 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <div class="flex justify-between items-start gap-3 py-1 border-b border-gray-100">
+              <span class="text-[#7E7379] flex items-center gap-1.5 shrink-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                   <circle cx="12" cy="7" r="4" />
                 </svg>
                 <span>Pasien</span>
               </span>
-              <span class="font-extrabold text-[#1F1A1D] text-right">{{ activeUser.namaLengkap }}</span>
+              <span class="font-extrabold text-[#1F1A1D] text-right break-words min-w-0">{{ activeUser.namaLengkap }}</span>
             </div>
 
-            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-              <span class="text-[#7E7379] flex items-center gap-1.5">
-                <svg class="w-3.5 h-3.5 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <div class="flex justify-between items-start gap-3 py-1 border-b border-gray-100">
+              <span class="text-[#7E7379] flex items-center gap-1.5 shrink-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M3 21h18" />
                   <path d="M5 21V7l8-4v18" />
                   <path d="M19 21V11l-6-4" />
                 </svg>
                 <span>Poli</span>
               </span>
-              <span class="font-extrabold text-[#1F1A1D] text-right">{{ bookingResult.poli }}</span>
+              <span class="font-extrabold text-[#1F1A1D] text-right break-words min-w-0">{{ bookingResult.poli }}</span>
             </div>
 
-            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-              <span class="text-[#7E7379] flex items-center gap-1.5">
-                <svg class="w-3.5 h-3.5 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <div class="flex justify-between items-start gap-3 py-1 border-b border-gray-100">
+              <span class="text-[#7E7379] flex items-center gap-1.5 shrink-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3" />
                   <path d="M8 15v1a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6v-4" />
                   <circle cx="20" cy="10" r="2" />
                 </svg>
                 <span>Dokter</span>
               </span>
-              <span class="font-extrabold text-[#1F1A1D] text-right">{{ bookingResult.dokter }}</span>
+              <span class="font-extrabold text-[#1F1A1D] text-right break-words min-w-0">{{ bookingResult.dokter }}</span>
             </div>
 
-            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-              <span class="text-[#7E7379] flex items-center gap-1.5">
-                <svg class="w-3.5 h-3.5 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <div class="flex justify-between items-start gap-3 py-1 border-b border-gray-100">
+              <span class="text-[#7E7379] flex items-center gap-1.5 shrink-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
                   <line x1="16" y1="2" x2="16" y2="6" />
                   <line x1="8" y1="2" x2="8" y2="6" />
@@ -1047,29 +1069,29 @@ const handleDownloadTicket = () => {
                 </svg>
                 <span>Tanggal</span>
               </span>
-              <span class="font-extrabold text-[#1F1A1D] text-right">{{ bookingResult.tanggalFormatted }}</span>
+              <span class="font-extrabold text-[#1F1A1D] text-right break-words min-w-0">{{ bookingResult.tanggalFormatted }}</span>
             </div>
 
-            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-              <span class="text-[#7E7379] flex items-center gap-1.5">
-                <svg class="w-3.5 h-3.5 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <div class="flex justify-between items-start gap-3 py-1 border-b border-gray-100">
+              <span class="text-[#7E7379] flex items-center gap-1.5 shrink-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="10" />
                   <polyline points="12 6 12 12 16 14" />
                 </svg>
                 <span>Jam Praktek</span>
               </span>
-              <span class="font-extrabold text-[#1F1A1D] text-right">{{ bookingResult.jamPraktek }}</span>
+              <span class="font-extrabold text-[#1F1A1D] text-right break-words min-w-0">{{ bookingResult.jamPraktek }}</span>
             </div>
 
-            <div class="flex justify-between items-center py-1">
-              <span class="text-[#7E7379] flex items-center gap-1.5">
-                <svg class="w-3.5 h-3.5 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <div class="flex justify-between items-start gap-3 py-1">
+              <span class="text-[#7E7379] flex items-center gap-1.5 shrink-0">
+                <svg class="w-3.5 h-3.5 text-[#6D314F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M18 20V6a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v14" />
                   <path d="M2 20h20" />
                 </svg>
                 <span>Lokasi Ruang</span>
               </span>
-              <span class="font-extrabold text-[#1F1A1D] text-right">{{ bookingResult.lokasiRuang }}</span>
+              <span class="font-extrabold text-[#1F1A1D] text-right break-words min-w-0">{{ bookingResult.lokasiRuang }}</span>
             </div>
           </div>
         </div>

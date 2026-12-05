@@ -27,14 +27,14 @@ class BookingTest extends TestCase
             ->pluck('jadwal_hari')
             ->toArray();
 
-        for ($i = 0; $i <= 7; $i++) {
+        for ($i = 1; $i <= 7; $i++) {
             $date = Carbon::today()->addDays($i);
             if (in_array($date->dayOfWeekIso, $jadwalDays)) {
                 return $date->toDateString();
             }
         }
 
-        return Carbon::today()->toDateString();
+        return Carbon::today()->addDay()->toDateString();
     }
 
     public function test_get_dokter_list(): void
@@ -86,6 +86,14 @@ class BookingTest extends TestCase
             'tanggal' => $pastDate,
         ]);
         $response->assertStatus(422);
+
+        // Today (minimal booking adalah esok hari H+1)
+        $todayDate = Carbon::today()->toDateString();
+        $responseToday = $this->postJson('/api/v1/booking/cek-kuota', [
+            'dokter_user_id' => 'USR-DOC-001',
+            'tanggal' => $todayDate,
+        ]);
+        $responseToday->assertStatus(422);
 
         // Date > H-7 (e.g. 10 days ahead)
         $futureDate = Carbon::today()->addDays(10)->toDateString();

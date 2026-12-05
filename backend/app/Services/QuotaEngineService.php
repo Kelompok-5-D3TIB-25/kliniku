@@ -12,18 +12,18 @@ use Illuminate\Support\Facades\DB;
 class QuotaEngineService
 {
     /**
-     * Maximum allowed booking window: H-7 s/d Hari H (0 to 7 days ahead).
+     * Allowed booking window: minimal esok hari (H+1) s/d maksimal 7 hari ke depan (H+7).
      */
     public function isDateAllowed(string $date): array
     {
         $targetDate = Carbon::parse($date)->startOfDay();
-        $today = Carbon::today();
+        $minDate = Carbon::today()->addDay();
         $maxDate = Carbon::today()->addDays(7);
 
-        if ($targetDate->lt($today)) {
+        if ($targetDate->lt($minDate)) {
             return [
                 'allowed' => false,
-                'message' => 'Tanggal periksa tidak boleh di masa lampau.',
+                'message' => 'Pemesanan antrean online minimal untuk esok hari (H+1).',
             ];
         }
 
@@ -36,7 +36,7 @@ class QuotaEngineService
 
         return [
             'allowed' => true,
-            'message' => 'Tanggal berada dalam rentang pemesanan yang diizinkan (H-7 s/d Hari H).',
+            'message' => 'Tanggal berada dalam rentang pemesanan yang diizinkan (esok hari s/d 7 hari ke depan).',
         ];
     }
 

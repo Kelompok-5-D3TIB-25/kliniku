@@ -338,23 +338,6 @@ const handleResend = async () => {
 const handleUbahEmail = () => {
   router.push(loginOrigin.value || '/login')
 }
-
-// Helper simulasi kode tidak valid
-const demoSetInvalid = () => {
-  otpDigits.value = ['4', '8', '2', '9', '1', '0']
-  verifyOtp()
-}
-
-// Helper untuk demo cepat: isi kode OTP simulasi jika tersedia
-const demoSetValid = () => {
-  const code = (previewOtp.value && previewOtp.value.length === 6) ? previewOtp.value : '123456'
-  otpDigits.value = code.split('')
-  isInvalid.value = false
-  errorMessage.value = ''
-  nextTick(() => {
-    inputRefs.value[5]?.focus()
-  })
-}
 </script>
 
 <template>
@@ -591,24 +574,6 @@ const demoSetValid = () => {
             Ubah Email
           </button>
         </p>
-      </div>
-
-      <!-- Helper Pengujian Cepat / Demo Mode -->
-      <div class="w-full flex items-center justify-center gap-2 mb-4">
-        <button
-          type="button"
-          @click="demoSetValid"
-          class="text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-md font-medium hover:bg-emerald-100 transition-colors cursor-pointer"
-        >
-          Demo Kode Benar (123456)
-        </button>
-        <button
-          type="button"
-          @click="demoSetInvalid"
-          class="text-[11px] bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-md font-medium hover:bg-rose-100 transition-colors cursor-pointer"
-        >
-          Demo Kode Salah (482910)
-        </button>
       </div>
 
       <!-- 4. Kartu Bantuan Pendaftaran (Customer Support) -->

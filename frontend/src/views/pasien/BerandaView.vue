@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
 import api from '@/services/api'
+import { downloadTicketPdf } from '@/utils/ticketPdf'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
 
@@ -120,7 +121,11 @@ const rescheduleForm = ref({
   previousKeluhan: ''
 })
 
-const rescheduleMinDate = computed(() => getTodayDateStr())
+const rescheduleMinDate = computed(() => {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  return formatLocalDate(d)
+})
 const rescheduleMaxDate = computed(() => {
   const d = new Date()
   d.setDate(d.getDate() + 7)
@@ -146,7 +151,7 @@ const rescheduleScheduleOptions = computed(() => {
       dokterUserId: doc.dokter_user_id,
       dokterNama: doc.nama || '-',
       jamShort,
-      jamFull: formatScheduleHours(chosenJadwal),
+      jamFull: formatJamPraktek(chosenJadwal),
       hasScheduleOnDay: !targetDay || Boolean(matchedJadwal),
       label: `${jamShort} (${doc.nama || 'Dokter'})`,
     })
@@ -169,18 +174,61 @@ const selectRescheduleOption = (opt) => {
   rescheduleError.value = ''
 }
 
+let rescheduleFetchSeq = 0
+const rescheduleDoctorsCache = new Map()
+
+const prefetchRescheduleDoctors = async (poliId) => {
+  const cacheKey = String(poliId || 'all')
+  if (rescheduleDoctorsCache.has(cacheKey)) return
+  try {
+    const dokterRes = await api.get('/booking/dokter', {
+      params: poliId ? { poli_id: poliId } : {},
+    })
+    const rawDokters = Array.isArray(dokterRes?.data?.data) ? dokterRes.data.data : []
+    rescheduleDoctorsCache.set(cacheKey, rawDokters)
+  } catch (e) {
+    // Abaikan prefetch error; akan dicoba ulang saat modal dibuka
+  }
+}
+
+const closeRescheduleModal = () => {
+  rescheduleFetchSeq++
+  isRescheduleModalOpen.value = false
+  isLoadingRescheduleDoctors.value = false
+  rescheduleError.value = ''
+}
+
 const openRescheduleModal = async () => {
+  const fetchId = ++rescheduleFetchSeq
   const current = upcomingSchedule.value
+  const cacheKey = String(current.poliId || 'all')
+  const cachedDokters = rescheduleDoctorsCache.get(cacheKey) || null
+
+  const defaultDate =
+    current.rawTanggal && current.rawTanggal >= rescheduleMinDate.value
+      ? current.rawTanggal
+      : rescheduleMinDate.value
   rescheduleError.value = ''
   rescheduleForm.value = {
-    tanggal: current.rawTanggal || getTodayDateStr(),
+    tanggal: defaultDate,
     dokterUserId: current.dokterUserId || '',
     jam: current.jam || '',
     alasan: '',
     previousKeluhan: current.catatan || ''
   }
+
+  if (cachedDokters) {
+    rescheduleDoctors.value = cachedDokters
+    if (!rescheduleForm.value.dokterUserId && cachedDokters.length > 0) {
+      rescheduleForm.value.dokterUserId = cachedDokters[0].dokter_user_id
+    }
+    isLoadingRescheduleDoctors.value = false
+  } else {
+    isLoadingRescheduleDoctors.value = true
+  }
+
+  isRescheduling.value = false
   isRescheduleModalOpen.value = true
-  isLoadingRescheduleDoctors.value = true
 
   try {
     const requests = [
@@ -188,12 +236,15 @@ const openRescheduleModal = async () => {
         params: current.poliId ? { poli_id: current.poliId } : {},
       }),
     ]
-    if (current.antreanId) {
+    if (current.antreanId && !current.catatan) {
       requests.push(api.get(`/booking/${current.antreanId}/tiket`).catch(() => null))
     }
 
     const [dokterRes, tiketRes] = await Promise.all(requests)
+    if (fetchId !== rescheduleFetchSeq || !isRescheduleModalOpen.value) return
+
     const rawDokters = Array.isArray(dokterRes?.data?.data) ? dokterRes.data.data : []
+    rescheduleDoctorsCache.set(cacheKey, rawDokters)
     rescheduleDoctors.value = rawDokters
 
     if (!rescheduleForm.value.dokterUserId && rawDokters.length > 0) {
@@ -205,9 +256,14 @@ const openRescheduleModal = async () => {
       rescheduleForm.value.previousKeluhan = tiketDetail.catatan
     }
   } catch (err) {
-    rescheduleError.value = extractApiError(err, 'Gagal memuat daftar jadwal dokter dari server.')
+    if (fetchId !== rescheduleFetchSeq || !isRescheduleModalOpen.value) return
+    if (!cachedDokters) {
+      rescheduleError.value = extractApiError(err, 'Gagal memuat daftar jadwal dokter dari server.')
+    }
   } finally {
-    isLoadingRescheduleDoctors.value = false
+    if (fetchId === rescheduleFetchSeq) {
+      isLoadingRescheduleDoctors.value = false
+    }
   }
 }
 
@@ -224,6 +280,10 @@ const saveReschedule = async () => {
   }
   if (!targetTanggal) {
     rescheduleError.value = 'Tanggal kunjungan baru wajib dipilih.'
+    return
+  }
+  if (targetTanggal < rescheduleMinDate.value) {
+    rescheduleError.value = 'Ubah jadwal kunjungan minimal untuk esok hari.'
     return
   }
   if (!targetDokterId) {
@@ -323,6 +383,38 @@ const saveReschedule = async () => {
 // State Modal Rincian Tiket
 const showTicketModal = ref(false)
 const selectedTicket = ref(null)
+const showDownloadTicketToast = ref(false)
+const isDownloadingTicket = ref(false)
+
+const downloadTicketCard = async () => {
+  if (!selectedTicket.value || isDownloadingTicket.value) return
+  isDownloadingTicket.value = true
+
+  try {
+    const ticket = selectedTicket.value
+    downloadTicketPdf({
+      nomorAntrean: ticket.nomorAntrean || '-',
+      kodeRegistrasi: ticket.kodeRegistrasi || '-',
+      namaPasien: activeUser.value?.namaLengkap || 'Pasien',
+      tanggal:
+        ticket.tanggal && ticket.tanggal !== '-'
+          ? ticket.tanggal
+          : formatDateUpperIndo(getTodayDateStr()),
+      dokter: ticket.dokter || '-',
+      poli: ticket.poli || '-',
+      jamPraktek: ticket.jamPraktek || ticket.jam || '-',
+      lokasiRuang: ticket.lokasiRuang || ticket.poli || '-',
+      keluhan: ticket.catatan || '',
+    })
+
+    showDownloadTicketToast.value = true
+    setTimeout(() => {
+      showDownloadTicketToast.value = false
+    }, 4000)
+  } finally {
+    isDownloadingTicket.value = false
+  }
+}
 
 const openTicketDetails = async (ticket) => {
   selectedTicket.value = ticket
@@ -335,6 +427,7 @@ const openTicketDetails = async (ticket) => {
       if (detail) {
         selectedTicket.value = {
           ...ticket,
+          tanggal: detail.antrean_tanggal ? formatDateUpperIndo(detail.antrean_tanggal) : ticket.tanggal,
           nomorAntrean: detail.antrean_nomor || ticket.nomorAntrean,
           kodeRegistrasi: detail.antrean_qr_code || ticket.kodeRegistrasi,
           dokter: detail.dokter?.nama || ticket.dokter,
@@ -466,6 +559,7 @@ const fetchQueueStatus = async () => {
         lokasiRuang: nextBooking.poli?.poli_nama || 'Poliklinik KLINIKU',
         kodeRegistrasi: nextBooking.antrean_qr_code || '-',
       }
+      prefetchRescheduleDoctors(upcomingSchedule.value.poliId)
     } else {
       hasUpcomingSchedule.value = false
     }
@@ -617,6 +711,47 @@ onUnmounted(() => {
           </button>
         </div>
       </Transition>
+
+      <!-- 3. Toast Tiket Antrean Berhasil Diunduh -->
+      <Transition
+        enter-active-class="transition-all duration-300 ease-out"
+        enter-from-class="-translate-y-6 opacity-0 scale-95"
+        leave-active-class="transition-all duration-200 ease-in"
+        leave-to-class="-translate-y-6 opacity-0 scale-95"
+      >
+        <div
+          v-if="showDownloadTicketToast"
+          class="fixed top-5 left-1/2 -translate-x-1/2 z-[9999] w-fit max-w-[calc(100vw-32px)] sm:max-w-md bg-white border border-[#A7F3D0] rounded-[16px] p-[10px_16px] shadow-[0_14px_36px_rgba(0,0,0,0.22),0_4px_12px_rgba(16,185,129,0.18)] flex items-center justify-between gap-3 box-border"
+          role="alert"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-full bg-[#EAFBF3] border border-[#A7F3D0] text-[#10B981] flex items-center justify-center shrink-0 shadow-xs">
+              <svg class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </div>
+            <div class="flex flex-col min-w-0 text-left">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-[12.5px] font-extrabold text-[#1F1A1D] whitespace-nowrap">E-Tiket Berhasil Diunduh!</span>
+                <span class="px-2 py-0.2 bg-[#EAFBF3] text-[#059669] text-[9.5px] font-bold rounded-full whitespace-nowrap">PDF</span>
+              </div>
+              <span class="text-[11.5px] text-[#5C5257] leading-tight mt-0.5 break-words">Tiket antrean {{ selectedTicket?.nomorAntrean || '' }} berhasil diunduh sebagai PDF</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            @click="showDownloadTicketToast = false"
+            class="text-[#9CA3AF] hover:text-[#4B5563] p-1 rounded-lg hover:bg-[#F3F4F6] transition-colors cursor-pointer bg-transparent border-0 shrink-0 ml-1"
+            aria-label="Tutup notifikasi"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+      </Transition>
     </Teleport>
 
     <!-- Top Bar Sticky Header -->
@@ -634,9 +769,9 @@ onUnmounted(() => {
               <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
             </svg>
           </div>
-          <div class="flex flex-col gap-0.5">
-            <h1 class="text-[19px] font-extrabold text-[#1F1A1D] m-0 tracking-[-0.2px]">Halo, {{ activeUser.namaLengkap || 'Rahmawati' }}</h1>
-            <p class="text-[13px] text-[#2D2428] m-0 leading-[1.4]">Semoga lekas pulih dan sehat selalu!</p>
+          <div class="flex flex-col gap-0.5 min-w-0">
+            <h1 class="text-[19px] font-extrabold text-[#1F1A1D] m-0 tracking-[-0.2px] break-words">Halo, {{ activeUser.namaLengkap || 'Rahmawati' }}</h1>
+            <p class="text-[13px] text-[#2D2428] m-0 leading-[1.4] break-words">Semoga lekas pulih dan sehat selalu!</p>
           </div>
         </div>
       </section>
@@ -683,7 +818,7 @@ onUnmounted(() => {
           </div>
 
           <!-- Rincian Dokter & Poli yang Telah Selesai Diperiksa -->
-          <div class="bg-white rounded-[14px] p-[12px_14px] shadow-xs border border-[#D1FAE5] flex items-center gap-3">
+          <div class="bg-white rounded-[14px] p-[12px_14px] shadow-xs border border-[#D1FAE5] flex items-start gap-3">
             <div class="w-[50px] h-[50px] rounded-[10px] bg-[#EAFBF3] shrink-0 flex items-center justify-center overflow-hidden border border-[#A7F3D0]">
               <svg class="w-6 h-6 text-[#10B981]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
@@ -691,10 +826,10 @@ onUnmounted(() => {
               </svg>
             </div>
             <div class="flex-1 min-w-0">
-              <h4 class="text-[13px] font-extrabold text-[#1F1A1D] leading-tight truncate m-0">{{ completedQueueData?.dokter || activeQueue.dokter }}</h4>
-              <p class="text-[11px] font-bold text-[#059669] mt-0.5 mb-1 leading-tight truncate m-0">{{ completedQueueData?.poli || activeQueue.poli }}</p>
-              <div class="text-[11px] text-[#55464D] flex items-center gap-2">
-                <span>{{ completedQueueData?.lokasiRuang || activeQueue.lokasiRuang }}</span>
+              <h4 class="text-[13px] font-extrabold text-[#1F1A1D] leading-snug break-words m-0">{{ completedQueueData?.dokter || activeQueue.dokter }}</h4>
+              <p class="text-[11px] font-bold text-[#059669] mt-0.5 mb-1 leading-snug break-words m-0">{{ completedQueueData?.poli || activeQueue.poli }}</p>
+              <div class="text-[11px] text-[#55464D] flex flex-wrap items-center gap-2">
+                <span class="break-words">{{ completedQueueData?.lokasiRuang || activeQueue.lokasiRuang }}</span>
               </div>
             </div>
           </div>
@@ -741,29 +876,29 @@ onUnmounted(() => {
           </div>
 
           <!-- Box 3: Detail Dokter & Lokasi -->
-          <div class="bg-white rounded-[14px] p-[12px_14px] shadow-[0_1px_4px_rgba(0,0,0,0.02)] flex items-center gap-3">
+          <div class="bg-white rounded-[14px] p-[12px_14px] shadow-[0_1px_4px_rgba(0,0,0,0.02)] flex items-start gap-3">
             <div class="w-[54px] h-[54px] rounded-[10px] bg-[#D9D9D9] shrink-0 flex items-center justify-center overflow-hidden">
               <svg viewBox="0 0 24 24" fill="#A89DA4" class="w-8 h-8">
                 <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
               </svg>
             </div>
             <div class="flex-1 min-w-0">
-              <h4 class="text-[13.5px] font-extrabold text-[#1F1A1D] leading-tight truncate m-0">{{ activeQueue.dokter }}</h4>
-              <p class="text-[11px] font-semibold text-[#8C4B6A] mt-0.5 mb-2 leading-tight truncate m-0">{{ activeQueue.poli }}</p>
-              <div class="flex items-center gap-4 text-[11px] font-semibold text-[#1F1A1D]">
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <svg class="w-3.5 h-3.5 text-[#1F1A1D]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <h4 class="text-[13.5px] font-extrabold text-[#1F1A1D] leading-snug break-words m-0">{{ activeQueue.dokter }}</h4>
+              <p class="text-[11px] font-semibold text-[#8C4B6A] mt-0.5 mb-2 leading-snug break-words m-0">{{ activeQueue.poli }}</p>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-semibold text-[#1F1A1D]">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <svg class="w-3.5 h-3.5 text-[#1F1A1D] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="10" />
                     <polyline points="12 6 12 12 16 14" />
                   </svg>
-                  <span>{{ activeQueue.jamPraktek }}</span>
+                  <span class="break-words leading-snug">{{ activeQueue.jamPraktek }}</span>
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <svg class="w-3.5 h-3.5 text-[#1F1A1D]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <svg class="w-3.5 h-3.5 text-[#1F1A1D] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M18 20V6a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v14" />
                     <path d="M2 20h20" />
                   </svg>
-                  <span>{{ activeQueue.lokasiRuang }}</span>
+                  <span class="break-words leading-snug">{{ activeQueue.lokasiRuang }}</span>
                 </div>
               </div>
             </div>
@@ -807,40 +942,40 @@ onUnmounted(() => {
         <!-- Outer Card Soft Pink (Kontras Lebih Jelas) -->
         <div class="bg-[#FBCDE4] rounded-[20px] p-[13px] flex flex-col gap-[10px] shadow-[0_2px_12px_rgba(109,49,79,0.04)]">
           <!-- Top Bar: Tanggal & Tiket -->
-          <div class="bg-white rounded-[10px] px-3.5 py-2 flex justify-between items-center shadow-[0_1px_4px_rgba(0,0,0,0.02)]">
-            <div class="flex items-center gap-1.5 text-[11px] font-bold text-[#1F1A1D]">
+          <div class="bg-white rounded-[10px] px-3.5 py-2 flex flex-wrap justify-between items-center gap-x-2 gap-y-1 shadow-[0_1px_4px_rgba(0,0,0,0.02)]">
+            <div class="flex items-center gap-1.5 min-w-0 text-[11px] font-bold text-[#1F1A1D]">
               <svg class="w-3.5 h-3.5 text-[#1F1A1D] shrink-0" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z" />
               </svg>
-              <span>{{ upcomingSchedule.tanggal }} • {{ upcomingSchedule.jam }}</span>
+              <span class="break-words">{{ upcomingSchedule.tanggal }} • {{ upcomingSchedule.jam }}</span>
             </div>
-            <span class="text-[11px] font-extrabold text-[#1F1A1D]">Tiket: {{ upcomingSchedule.nomorAntrean }}</span>
+            <span class="text-[11px] font-extrabold text-[#1F1A1D] shrink-0">Tiket: {{ upcomingSchedule.nomorAntrean }}</span>
           </div>
 
           <!-- Middle Box: Detail Dokter & Lokasi -->
-          <div class="bg-white rounded-[14px] p-[12px_14px] shadow-[0_1px_4px_rgba(0,0,0,0.02)] flex items-center gap-3">
+          <div class="bg-white rounded-[14px] p-[12px_14px] shadow-[0_1px_4px_rgba(0,0,0,0.02)] flex items-start gap-3">
             <div class="w-[54px] h-[54px] rounded-[10px] bg-[#D9D9D9] shrink-0 flex items-center justify-center overflow-hidden">
               <svg viewBox="0 0 24 24" fill="#A89DA4" class="w-8 h-8">
                 <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
               </svg>
             </div>
             <div class="flex-1 min-w-0">
-              <h4 class="text-[13.5px] font-extrabold text-[#1F1A1D] leading-tight truncate m-0">{{ upcomingSchedule.dokter }}</h4>
-              <p class="text-[11px] font-semibold text-[#8C4B6A] mt-0.5 mb-2 leading-tight truncate m-0">{{ upcomingSchedule.poli }}</p>
-              <div class="flex items-center gap-4 text-[11px] font-semibold text-[#1F1A1D]">
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <svg class="w-3.5 h-3.5 text-[#1F1A1D]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <h4 class="text-[13.5px] font-extrabold text-[#1F1A1D] leading-snug break-words m-0">{{ upcomingSchedule.dokter }}</h4>
+              <p class="text-[11px] font-semibold text-[#8C4B6A] mt-0.5 mb-2 leading-snug break-words m-0">{{ upcomingSchedule.poli }}</p>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-semibold text-[#1F1A1D]">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <svg class="w-3.5 h-3.5 text-[#1F1A1D] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="10" />
                     <polyline points="12 6 12 12 16 14" />
                   </svg>
-                  <span>{{ upcomingSchedule.jamPraktek }}</span>
+                  <span class="break-words leading-snug">{{ upcomingSchedule.jamPraktek }}</span>
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <svg class="w-3.5 h-3.5 text-[#1F1A1D]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <svg class="w-3.5 h-3.5 text-[#1F1A1D] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M18 20V6a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v14" />
                     <path d="M2 20h20" />
                   </svg>
-                  <span>{{ upcomingSchedule.lokasiRuang }}</span>
+                  <span class="break-words leading-snug">{{ upcomingSchedule.lokasiRuang }}</span>
                 </div>
               </div>
             </div>
@@ -925,11 +1060,12 @@ onUnmounted(() => {
     </main>
 
     <!-- Modal Rincian Tiket -->
-    <div
-      v-if="showTicketModal"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs"
-      @click.self="showTicketModal = false"
-    >
+    <Teleport to="body">
+      <div
+        v-if="showTicketModal"
+        class="fixed inset-0 z-[9990] flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs"
+        @click.self="showTicketModal = false"
+      >
       <div class="bg-white rounded-[20px] w-full max-w-[360px] p-5 shadow-xl relative animate-in fade-in zoom-in-95 duration-150">
         <div class="flex justify-between items-center mb-4">
           <h3 class="text-[16px] font-extrabold text-[#1F1A1D] m-0">Rincian Tiket Antrean</h3>
@@ -949,45 +1085,61 @@ onUnmounted(() => {
         </div>
 
         <div class="space-y-2.5 text-xs border-y border-gray-100 py-3 mb-4">
-          <div class="flex justify-between">
-            <span class="text-[#7E7379]">Dokter</span>
-            <span class="font-bold text-[#1F1A1D] text-right">{{ selectedTicket?.dokter }}</span>
+          <div v-if="selectedTicket?.tanggal && selectedTicket.tanggal !== '-'" class="flex justify-between items-start gap-3">
+            <span class="text-[#7E7379] shrink-0">Tanggal</span>
+            <span class="font-bold text-[#1F1A1D] text-right break-words min-w-0">{{ selectedTicket?.tanggal }}</span>
           </div>
-          <div class="flex justify-between">
-            <span class="text-[#7E7379]">Poli</span>
-            <span class="font-bold text-[#1F1A1D] text-right">{{ selectedTicket?.poli }}</span>
+          <div class="flex justify-between items-start gap-3">
+            <span class="text-[#7E7379] shrink-0">Dokter</span>
+            <span class="font-bold text-[#1F1A1D] text-right break-words min-w-0">{{ selectedTicket?.dokter }}</span>
           </div>
-          <div class="flex justify-between">
-            <span class="text-[#7E7379]">Waktu Praktek</span>
-            <span class="font-bold text-[#1F1A1D] text-right">{{ selectedTicket?.jamPraktek || selectedTicket?.jam }}</span>
+          <div class="flex justify-between items-start gap-3">
+            <span class="text-[#7E7379] shrink-0">Poli</span>
+            <span class="font-bold text-[#1F1A1D] text-right break-words min-w-0">{{ selectedTicket?.poli }}</span>
           </div>
-          <div class="flex justify-between">
-            <span class="text-[#7E7379]">Lokasi Ruang</span>
-            <span class="font-bold text-[#1F1A1D] text-right">{{ selectedTicket?.lokasiRuang }}</span>
+          <div class="flex justify-between items-start gap-3">
+            <span class="text-[#7E7379] shrink-0">Waktu Praktek</span>
+            <span class="font-bold text-[#1F1A1D] text-right break-words min-w-0">{{ selectedTicket?.jamPraktek || selectedTicket?.jam }}</span>
+          </div>
+          <div class="flex justify-between items-start gap-3">
+            <span class="text-[#7E7379] shrink-0">Lokasi Ruang</span>
+            <span class="font-bold text-[#1F1A1D] text-right break-words min-w-0">{{ selectedTicket?.lokasiRuang }}</span>
           </div>
         </div>
 
-        <button
-          type="button"
-          @click="showTicketModal = false"
-          class="w-full bg-[#6D314F] hover:bg-[#55233C] text-white font-bold py-2.5 rounded-xl text-xs transition-colors cursor-pointer"
-        >
-          Tutup
-        </button>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            @click="downloadTicketCard"
+            :disabled="isDownloadingTicket"
+            class="w-full bg-[#6D314F] hover:bg-[#55233C] text-white font-bold py-2.5 px-3 rounded-xl text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 border-0 disabled:opacity-65 disabled:cursor-not-allowed"
+          >
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>{{ isDownloadingTicket ? 'Mengunduh...' : 'Download Tiket' }}</span>
+          </button>
+
+          <button
+            type="button"
+            @click="showTicketModal = false"
+            class="w-full bg-[#FCE3EE] hover:bg-[#F8D6E6] text-[#6D314F] font-bold py-2.5 px-3 rounded-xl text-xs transition-colors cursor-pointer border-0"
+          >
+            Tutup
+          </button>
+        </div>
       </div>
-    </div>
+      </div>
+    </Teleport>
 
     <!-- Modal Ubah Jadwal Booking di Halaman Beranda -->
-    <Transition
-      enter-active-class="transition-all duration-300 ease-out"
-      enter-from-class="opacity-0"
-      leave-active-class="transition-all duration-200 ease-in"
-      leave-to-class="opacity-0"
-    >
+    <Teleport to="body">
       <div
         v-if="isRescheduleModalOpen"
-        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
-        @click.self="isRescheduleModalOpen = false"
+        class="fixed inset-0 z-[9990] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
+        @click.self="closeRescheduleModal"
       >
         <div class="bg-white rounded-[22px] border border-[#F2CEDD] p-5 w-full max-w-[370px] shadow-[0_16px_40px_rgba(109,49,79,0.22)] flex flex-col box-border">
           <div class="flex items-center justify-between pb-3 border-b border-gray-100 mb-3">
@@ -1004,7 +1156,7 @@ onUnmounted(() => {
             </div>
             <button
               type="button"
-              @click="isRescheduleModalOpen = false"
+              @click="closeRescheduleModal"
               class="w-7 h-7 rounded-full bg-gray-100 text-gray-500 hover:bg-gray-200 flex items-center justify-center cursor-pointer border-0"
             >
               ✕
@@ -1034,17 +1186,17 @@ onUnmounted(() => {
 
             <div>
               <label class="block text-[11.5px] font-bold text-[#1F1A1D] mb-1">Pilih Jam Praktik</label>
-              <div class="grid grid-cols-2 gap-2">
+              <div class="flex flex-col gap-2">
                 <button
                   v-for="opt in rescheduleScheduleOptions"
                   :key="opt.dokterUserId"
                   type="button"
                   @click="selectRescheduleOption(opt)"
                   :class="[
-                    'py-2 px-2.5 rounded-xl text-[11.5px] font-bold border transition-all cursor-pointer',
+                    'w-full p-2.5 rounded-xl text-[12.5px] font-semibold border transition-all cursor-pointer text-left break-words box-border',
                     String(rescheduleForm.dokterUserId) === String(opt.dokterUserId)
                       ? 'bg-[#6D314F] text-white border-[#6D314F]'
-                      : 'bg-white text-[#1F1A1D] border-gray-200 hover:bg-gray-50'
+                      : 'bg-white text-[#1F1A1D] border-[#F2CEDD] hover:bg-[#FFF7FA]'
                   ]"
                 >
                   {{ opt.label }}
@@ -1070,7 +1222,7 @@ onUnmounted(() => {
           <div class="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              @click="isRescheduleModalOpen = false"
+              @click="closeRescheduleModal"
               :disabled="isRescheduling"
               class="w-full py-2.5 rounded-xl border border-gray-300 bg-white text-gray-700 text-[12.5px] font-bold hover:bg-gray-50 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
@@ -1087,7 +1239,7 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-    </Transition>
+    </Teleport>
 
     <!-- Bottom Navigation Bar Fixed -->
     <PatientBottomNav />
