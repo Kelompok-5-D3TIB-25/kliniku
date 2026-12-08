@@ -294,10 +294,9 @@ const saveReschedule = async () => {
 
   rescheduleError.value = ''
   isRescheduling.value = true
-  let cancelledOld = false
 
   try {
-    // 1. Cek ketersediaan kuota dokter di tanggal baru sebelum membatalkan booking lama
+    // 1. Cek ketersediaan kuota dokter di tanggal baru terlebih dahulu
     const quotaRes = await api.post('/booking/cek-kuota', {
       dokter_user_id: targetDokterId,
       tanggal: targetTanggal,
@@ -308,57 +307,57 @@ const saveReschedule = async () => {
       return
     }
 
-    // 2. Batalkan booking lama via POST /booking/{id}/batal
-    await api.post(`/booking/${oldAntreanId}/batal`)
-    cancelledOld = true
-
-    // 3. Buat booking baru via POST /booking (gunakan keluhan sebelumnya jika tidak diisi baru)
+    // 2. Ubah jadwal booking langsung via PUT /booking/{id}/ubah-jadwal (menjaga kode QR tetap sama)
     const prevKeluhan = String(rescheduleForm.value.previousKeluhan || '').trim()
     const alasanBaru = String(rescheduleForm.value.alasan || '').trim()
-    const keluhanFinal = prevKeluhan || alasanBaru || 'Perubahan jadwal kunjungan'
+    const keluhanFinal = alasanBaru || prevKeluhan || undefined
 
-    const bookingRes = await api.post('/booking', {
+    const payload = {
       dokter_user_id: targetDokterId,
       tanggal: targetTanggal,
-      keluhan: keluhanFinal,
-    })
+    }
+    if (keluhanFinal) {
+      payload.keluhan = keluhanFinal
+    }
 
-    const newBooking = bookingRes.data?.data
-    if (newBooking) {
-      const jamFormatted = formatJamPraktek(newBooking.jadwal)
-      const isToday = newBooking.antrean_tanggal === getTodayDateStr()
+    const bookingRes = await api.put(`/booking/${oldAntreanId}/ubah-jadwal`, payload)
+
+    const updatedBooking = bookingRes.data?.data
+    if (updatedBooking) {
+      const jamFormatted = formatJamPraktek(updatedBooking.jadwal)
+      const isToday = updatedBooking.antrean_tanggal === getTodayDateStr()
 
       if (isToday) {
         activeQueue.value = {
-          antreanId: newBooking.antrean_id,
-          nomorAntrean: newBooking.antrean_nomor || '-',
+          antreanId: updatedBooking.antrean_id,
+          nomorAntrean: updatedBooking.antrean_nomor || '-',
           sedangDipanggil: '-',
           sisaAntrean: 0,
-          dokter: newBooking.dokter?.nama || '-',
-          poli: newBooking.poli?.poli_nama || '-',
+          dokter: updatedBooking.dokter?.nama || '-',
+          poli: updatedBooking.poli?.poli_nama || '-',
           jamPraktek: jamFormatted,
-          lokasiRuang: newBooking.poli?.poli_nama || 'Poliklinik KLINIKU',
-          kodeRegistrasi: newBooking.antrean_qr_code || '-',
+          lokasiRuang: updatedBooking.poli?.poli_nama || 'Poliklinik KLINIKU',
+          kodeRegistrasi: updatedBooking.antrean_qr_code || '-',
         }
         hasActiveTodayQueue.value = true
         isQueueCompleted.value = false
       } else {
         upcomingSchedule.value = {
-          antreanId: newBooking.antrean_id,
-          dokterUserId: newBooking.dokter?.dokter_user_id || targetDokterId,
-          poliId: newBooking.poli?.poli_id || upcomingSchedule.value.poliId,
-          rawTanggal: newBooking.antrean_tanggal || targetTanggal,
-          catatan: newBooking.catatan || keluhanFinal,
-          tanggal: formatDateUpperIndo(newBooking.antrean_tanggal || targetTanggal),
-          jam: newBooking.jadwal?.jam_mulai
-            ? `${String(newBooking.jadwal.jam_mulai).slice(0, 5)} WIB`
+          antreanId: updatedBooking.antrean_id,
+          dokterUserId: updatedBooking.dokter?.dokter_user_id || targetDokterId,
+          poliId: updatedBooking.poli?.poli_id || upcomingSchedule.value.poliId,
+          rawTanggal: updatedBooking.antrean_tanggal || targetTanggal,
+          catatan: updatedBooking.catatan || keluhanFinal || '',
+          tanggal: formatDateUpperIndo(updatedBooking.antrean_tanggal || targetTanggal),
+          jam: updatedBooking.jadwal?.jam_mulai
+            ? `${String(updatedBooking.jadwal.jam_mulai).slice(0, 5)} WIB`
             : '-',
-          nomorAntrean: newBooking.antrean_nomor || '-',
-          dokter: newBooking.dokter?.nama || '-',
-          poli: newBooking.poli?.poli_nama || '-',
+          nomorAntrean: updatedBooking.antrean_nomor || '-',
+          dokter: updatedBooking.dokter?.nama || '-',
+          poli: updatedBooking.poli?.poli_nama || '-',
           jamPraktek: jamFormatted,
-          lokasiRuang: newBooking.poli?.poli_nama || 'Poliklinik KLINIKU',
-          kodeRegistrasi: newBooking.antrean_qr_code || '-',
+          lokasiRuang: updatedBooking.poli?.poli_nama || 'Poliklinik KLINIKU',
+          kodeRegistrasi: updatedBooking.antrean_qr_code || '-',
         }
       }
     }
@@ -372,9 +371,6 @@ const saveReschedule = async () => {
       showRescheduleToast.value = false
     }, 4500)
   } catch (err) {
-    if (cancelledOld) {
-      await fetchQueueStatus()
-    }
     rescheduleError.value = extractApiError(err, 'Gagal mengubah jadwal booking. Silakan coba kembali.')
   } finally {
     isRescheduling.value = false

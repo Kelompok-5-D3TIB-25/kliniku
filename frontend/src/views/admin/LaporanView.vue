@@ -375,7 +375,7 @@ const confirmLogout = async () => {
     localStorage.removeItem('token')
     localStorage.removeItem('role')
     localStorage.removeItem('kliniku_active_user')
-    router.push('/login')
+    router.push('/login/admin-dokter')
   }
 }
 </script>

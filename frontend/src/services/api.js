@@ -22,6 +22,22 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401 && !String(error?.config?.url || '').includes('/login')) {
+      const previousRole = String(localStorage.getItem('role') || '').toLowerCase();
+      localStorage.removeItem('token');
+      localStorage.removeItem('role');
+      localStorage.removeItem('kliniku_active_user');
+
+      const isStaffRole = previousRole === 'admin' || previousRole === 'staf' || previousRole === 'dokter';
+      window.location.href = isStaffRole ? '/login/admin-dokter' : '/login';
+    }
+    return Promise.reject(error);
+  }
+);
+
 export const authApi = {
   checkNik: (nik) => api.post('/check-nik', { nik }),
   register: (payload) => api.post('/register', payload),
@@ -53,7 +69,7 @@ export const pasienApi = {
   cancelBooking: (id, payload = {}) => api.post(`/booking/${id}/batal`, payload),
   getTicket: (id) => api.get(`/booking/${id}/tiket`),
   getMyQueue: () => api.get('/antrean/saya'),
-  getLiveQueue: (poliId) => api.get(`/antrean/live/${poliId}`),
+  getLiveQueue: (antreanId) => api.get(`/antrean/live/${antreanId}`),
   getMedicalHistory: () => api.get('/pasien/riwayat-medis'),
   getMedicalHistoryDetail: (id) => api.get(`/pasien/riwayat-medis/${id}`),
 };
@@ -69,7 +85,7 @@ export const loketApi = {
   findPatientByNik: (nik) => api.get('/loket/pasien/cari', { params: { nik } }),
   registerWalkin: (payload) => api.post('/loket/pendaftaran-walkin', payload),
   checkinQr: (payload) => api.post('/loket/checkin-qr', payload),
-  getActiveQueues: (params) => api.get('/loket/antrean-aktif', { params }),
+  getActiveQueues: (params) => api.get('/loket/antrean-hari-ini', { params }),
   callQueue: (id) => api.post(`/loket/antrean/${id}/panggil`),
   recallQueue: (id) => api.post(`/loket/antrean/${id}/panggil-ulang`),
   skipQueue: (id) => api.post(`/loket/antrean/${id}/lewati`),

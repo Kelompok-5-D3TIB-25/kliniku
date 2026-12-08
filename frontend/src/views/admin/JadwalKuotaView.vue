@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
 import api, { adminApi } from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
@@ -213,8 +213,20 @@ onMounted(() => {
 })
 
 // Statistik Kartu
-const totalDokter = computed(() => doctorSchedules.value.length)
-const dokterAktif = computed(() => doctorSchedules.value.filter(d => d.status === 'Aktif').length)
+const totalDokter = computed(() => {
+  return new Set(doctorSchedules.value.map((d) => d.dokterUserId).filter(Boolean)).size
+})
+const dokterAktif = computed(() => {
+  return new Set(
+    doctorSchedules.value
+      .filter((d) => d.status === 'Aktif')
+      .map((d) => d.dokterUserId)
+      .filter(Boolean)
+  ).size
+})
+const activeFilterCount = computed(() => {
+  return (selectedStatusFilter.value !== 'Semua' ? 1 : 0) + (selectedPoliFilter.value !== 'Semua' ? 1 : 0)
+})
 const totalKuotaTerpakai = computed(() => doctorSchedules.value.reduce((acc, d) => acc + d.kuotaTerpakai, 0))
 const totalKuotaMaksimal = computed(() => doctorSchedules.value.reduce((acc, d) => acc + d.kuotaMaksimal, 0))
 const persentaseUtilisasi = computed(() => {
@@ -240,6 +252,10 @@ const filteredList = computed(() => {
 })
 
 // Pagination
+watch([searchQuery, selectedPoliFilter, selectedStatusFilter], () => {
+  currentPage.value = 1
+})
+
 const totalPages = computed(() => Math.ceil(filteredList.value.length / itemsPerPage) || 1)
 const paginatedList = computed(() => {
   const start = (currentPage.value - 1) * itemsPerPage
@@ -541,7 +557,7 @@ const confirmLogout = async () => {
     localStorage.removeItem('token')
     localStorage.removeItem('role')
     localStorage.removeItem('kliniku_active_user')
-    router.push('/login')
+    router.push('/login/admin-dokter')
   }
 }
 </script>
@@ -827,7 +843,12 @@ const confirmLogout = async () => {
                 <line x1="17" y1="16" x2="23" y2="16" />
               </svg>
               <span>Filter Jadwal</span>
-              <span class="w-5 h-5 rounded-full bg-[#FCE4EC] text-[#6D314F] text-[11px] font-bold flex items-center justify-center">3</span>
+              <span
+                v-if="activeFilterCount > 0"
+                class="w-5 h-5 rounded-full bg-[#FCE4EC] text-[#6D314F] text-[11px] font-bold flex items-center justify-center"
+              >
+                {{ activeFilterCount }}
+              </span>
             </button>
 
             <!-- Dropdown Filter Popover -->
@@ -1075,7 +1096,7 @@ const confirmLogout = async () => {
           <!-- Pagination Tabel -->
           <div class="p-4 border-t border-[#F4E2EB] flex flex-col sm:flex-row items-center justify-between gap-3 text-[12px] text-[#7E7379]">
             <span>
-              Menampilkan {{ Math.min(1, filteredList.length) }} – {{ Math.min(currentPage * itemsPerPage, filteredList.length) }} dari {{ filteredList.length }} jadwal dokter aktif
+              Menampilkan {{ filteredList.length > 0 ? (currentPage - 1) * itemsPerPage + 1 : 0 }} – {{ Math.min(currentPage * itemsPerPage, filteredList.length) }} dari {{ filteredList.length }} jadwal dokter aktif
             </span>
 
             <!-- Tombol Navigasi Halaman -->

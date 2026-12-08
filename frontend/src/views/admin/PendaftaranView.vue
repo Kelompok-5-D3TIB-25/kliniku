@@ -365,7 +365,7 @@ const confirmLogout = async () => {
     localStorage.removeItem('token')
     localStorage.removeItem('role')
     localStorage.removeItem('kliniku_active_user')
-    router.push('/login')
+    router.push('/login/admin-dokter')
   }
 }
 </script>
@@ -375,7 +375,7 @@ const confirmLogout = async () => {
     <!-- ============================================== -->
     <!-- 1. SIDEBAR KIRI ADMIN -->
     <!-- ============================================== -->
-    <aside class="w-[240px] shrink-0 bg-[#FFF7FA] border-r border-[#F2CEDD] min-h-screen p-5 flex flex-col justify-between box-border">
+    <aside class="w-[240px] shrink-0 bg-[#FFF7FA] border-r border-[#F2CEDD] min-h-screen p-5 flex flex-col justify-between box-border print:hidden">
       <div class="flex flex-col gap-6">
         <!-- Logo KLINIKU ADMIN LOKET -->
         <div class="flex items-center gap-2.5">
@@ -492,7 +492,7 @@ const confirmLogout = async () => {
     <!-- ============================================== -->
     <div class="flex-1 flex flex-col min-w-0">
       <!-- 2.1 Top Bar Header: Profil Resepsionis -->
-      <header class="w-full bg-transparent px-6 lg:px-8 py-4 flex items-center justify-end box-border">
+      <header class="w-full bg-transparent px-6 lg:px-8 py-4 flex items-center justify-end box-border print:hidden">
         <div class="flex items-center gap-2.5 bg-white border border-[#F2CEDD] rounded-full px-3 py-1.5 shadow-xs">
           <div class="w-7 h-7 rounded-full bg-[#6D314F] text-white flex items-center justify-center font-bold text-[11px]">
             <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -507,7 +507,7 @@ const confirmLogout = async () => {
       <!-- 2.2 Konten Utama Halaman -->
       <main class="flex-1 px-6 lg:px-8 pb-10 flex flex-col gap-6 box-border">
         <!-- Header Halaman -->
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
           <div>
             <h1 class="text-[22px] md:text-[24px] font-black text-[#1F1A1D] m-0 tracking-tight">
               Loket Pendaftaran Pasien Walk-in
@@ -516,7 +516,7 @@ const confirmLogout = async () => {
         </div>
 
         <!-- FORMULIR PENDAFTARAN PASIEN WALK-IN -->
-        <section class="bg-white rounded-[18px] border border-[#F4E2EB] p-6 shadow-[0_2px_12px_rgba(109,49,79,0.03)] max-w-4xl">
+        <section class="bg-white rounded-[18px] border border-[#F4E2EB] p-6 shadow-[0_2px_12px_rgba(109,49,79,0.03)] max-w-4xl print:hidden">
           <div class="flex items-center gap-2.5 pb-3 mb-4 border-b border-[#F8E9F0]">
             <div class="w-8 h-8 rounded-xl bg-[#FCE4EC] text-[#6D314F] flex items-center justify-center shrink-0">
               <svg class="w-4.5 h-4.5 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

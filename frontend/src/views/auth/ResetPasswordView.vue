@@ -9,7 +9,6 @@ const router = useRouter()
 const resetSessionId = ref('')
 const resetToken = ref('')
 const maskedEmail = ref('')
-const isUiPreview = ref(false)
 
 const password = ref('')
 const passwordConfirmation = ref('')
@@ -37,7 +36,6 @@ onMounted(() => {
       resetSessionId.value = parsed.reset_session_id || ''
       resetToken.value = parsed.reset_token || ''
       maskedEmail.value = parsed.masked_email || ''
-      isUiPreview.value = Boolean(parsed.is_ui_preview)
     }
   } catch (e) {
     // ignore
@@ -62,11 +60,6 @@ const extractApiError = (err, fallback) => {
     if (firstErr) return String(firstErr)
   }
   return data?.message || fallback
-}
-
-const isBackendUnavailable = (err) => {
-  if (!err?.response) return true
-  return [404, 405, 501].includes(err.response.status)
 }
 
 const completeResetAndRedirect = () => {
@@ -98,11 +91,6 @@ const handleSubmit = async () => {
     return
   }
 
-  if (isUiPreview.value) {
-    completeResetAndRedirect()
-    return
-  }
-
   errorMessage.value = ''
   isSubmitting.value = true
 
@@ -116,10 +104,6 @@ const handleSubmit = async () => {
 
     completeResetAndRedirect()
   } catch (err) {
-    if (isBackendUnavailable(err)) {
-      completeResetAndRedirect()
-      return
-    }
     errorMessage.value = extractApiError(err, 'Gagal menyimpan kata sandi baru. Silakan coba kembali.')
   } finally {
     isSubmitting.value = false

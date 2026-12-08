@@ -10,7 +10,6 @@ const route = useRoute()
 const resetSessionId = ref('')
 const serverMaskedEmail = ref('')
 const previewOtp = ref('')
-const isUiPreview = ref(false)
 
 const loadResetSession = () => {
   try {
@@ -20,7 +19,6 @@ const loadResetSession = () => {
       resetSessionId.value = parsed.reset_session_id || ''
       serverMaskedEmail.value = parsed.masked_email || ''
       previewOtp.value = parsed.preview_otp || ''
-      isUiPreview.value = Boolean(parsed.is_ui_preview)
     }
   } catch (e) {
     // ignore
@@ -169,12 +167,7 @@ const extractApiError = (err, fallback) => {
   return data?.message || fallback
 }
 
-const isBackendUnavailable = (err) => {
-  if (!err?.response) return true
-  return [404, 405, 501].includes(err.response.status)
-}
-
-const proceedToResetPassword = (sessionId, token, uiPreviewFlag = false) => {
+const proceedToResetPassword = (sessionId, token) => {
   try {
     sessionStorage.setItem(
       'kliniku_reset_password_session',
@@ -183,7 +176,6 @@ const proceedToResetPassword = (sessionId, token, uiPreviewFlag = false) => {
         reset_token: token,
         masked_email: serverMaskedEmail.value,
         preview_otp: '',
-        is_ui_preview: uiPreviewFlag,
       })
     )
   } catch (e) {
@@ -209,11 +201,6 @@ const verifyResetOtp = async () => {
     return
   }
 
-  if (isUiPreview.value) {
-    proceedToResetPassword(resetSessionId.value, `ui-preview-token-${Date.now()}`, true)
-    return
-  }
-
   isSubmitting.value = true
   isInvalid.value = false
   errorMessage.value = ''
@@ -227,15 +214,9 @@ const verifyResetOtp = async () => {
     const resData = response.data?.data || {}
     proceedToResetPassword(
       resData.reset_session_id || resetSessionId.value,
-      resData.reset_token || '',
-      false
+      resData.reset_token || ''
     )
   } catch (err) {
-    if (isBackendUnavailable(err)) {
-      proceedToResetPassword(resetSessionId.value, `ui-preview-token-${Date.now()}`, true)
-      return
-    }
-
     isInvalid.value = true
     errorMessage.value = extractApiError(err, 'Kode OTP tidak valid atau telah kedaluwarsa.')
   } finally {
@@ -257,14 +238,6 @@ const handleResend = async () => {
   if (!resetSessionId.value) {
     isInvalid.value = true
     errorMessage.value = 'Sesi reset kata sandi tidak ditemukan. Silakan ulangi dari halaman Lupa Kata Sandi.'
-    return
-  }
-
-  if (isUiPreview.value) {
-    previewOtp.value = previewOtp.value || '123456'
-    isInvalid.value = false
-    errorMessage.value = ''
-    resetOtpPreviewUi()
     return
   }
 
@@ -293,7 +266,6 @@ const handleResend = async () => {
           expires_in: resData.expires_in || 300,
           preview_otp: previewOtp.value,
           reset_token: '',
-          is_ui_preview: false,
         })
       )
     } catch (e) {
@@ -302,13 +274,6 @@ const handleResend = async () => {
 
     resetOtpPreviewUi()
   } catch (err) {
-    if (isBackendUnavailable(err)) {
-      isUiPreview.value = true
-      previewOtp.value = previewOtp.value || '123456'
-      resetOtpPreviewUi()
-      return
-    }
-
     isInvalid.value = true
     errorMessage.value = extractApiError(err, 'Gagal mengirimkan kode OTP baru.')
   } finally {

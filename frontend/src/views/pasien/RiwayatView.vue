@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import api from '@/services/api'
+import { downloadMedicalResumePdf } from '@/utils/resumePdf'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
 
@@ -12,6 +13,7 @@ const downloadToastMessage = ref('')
 const isLoading = ref(false)
 const errorMessage = ref('')
 const patientNorm = ref('')
+const patientName = ref('')
 
 // State List Kunjungan
 const visitsList = ref([])
@@ -199,6 +201,10 @@ const fetchMedicalRecords = async () => {
     if (normFromMe) {
       patientNorm.value = normFromMe
     }
+    const nameFromMe = meRes?.data?.data?.user_nama
+    if (nameFromMe) {
+      patientName.value = nameFromMe
+    }
 
     const rawRiwayat = riwayatRes.data?.data?.riwayat
     const records = Array.isArray(rawRiwayat) ? rawRiwayat : []
@@ -242,10 +248,20 @@ const closeModal = () => {
   document.body.style.overflow = ''
 }
 
-// Simulasi Unduh Resume Medis Elektronik
+// Unduh Resume Medis Elektronik dalam format PDF asli
 const downloadResume = () => {
-  const rmNo = selectedRecord.value?.noRm || 'RM-KLINIKU'
-  downloadToastMessage.value = `Resume Medis Elektronik (${rmNo}) berhasil diunduh dalam format PDF!`
+  if (!selectedRecord.value) return
+
+  try {
+    const filename = downloadMedicalResumePdf(selectedRecord.value, {
+      namaPasien: patientName.value,
+    })
+    const rmNo = selectedRecord.value?.noRm || 'RM-KLINIKU'
+    downloadToastMessage.value = `Resume Medis Elektronik (${rmNo}) berhasil diunduh sebagai ${filename}!`
+  } catch (err) {
+    downloadToastMessage.value = err?.message || 'Gagal membuat PDF Resume Medis Elektronik.'
+  }
+
   showDownloadToast.value = true
   setTimeout(() => {
     showDownloadToast.value = false

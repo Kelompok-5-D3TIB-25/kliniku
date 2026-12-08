@@ -135,4 +135,58 @@ const router = createRouter({
   ]
 })
 
+const publicRoutes = [
+  '/login',
+  '/login/admin-dokter',
+  '/register',
+  '/verifikasi-otp',
+  '/lupa-kata-sandi',
+  '/lupa-kata-sandi/verifikasi-otp',
+  '/reset-kata-sandi',
+  '/tv',
+]
+
+const authOnlyPages = [
+  '/login',
+  '/login/admin-dokter',
+  '/register',
+  '/verifikasi-otp',
+  '/lupa-kata-sandi',
+  '/lupa-kata-sandi/verifikasi-otp',
+  '/reset-kata-sandi',
+]
+
+const patientRoutes = ['/beranda', '/booking', '/riwayat', '/profil']
+
+const getHomeRouteByRole = (role) => {
+  if (role === 'dokter') return '/dokter'
+  if (role === 'admin' || role === 'staf') return '/admin'
+  return '/beranda'
+}
+
+router.beforeEach((to) => {
+  const token = localStorage.getItem('token')
+  const role = String(localStorage.getItem('role') || '').toLowerCase()
+
+  if (!publicRoutes.includes(to.path) && !token) {
+    return '/login'
+  }
+
+  if (token && authOnlyPages.includes(to.path)) {
+    return getHomeRouteByRole(role)
+  }
+
+  if (to.path.startsWith('/admin') && role !== 'admin' && role !== 'staf') {
+    return '/login/admin-dokter'
+  }
+
+  if (to.path.startsWith('/dokter') && role !== 'dokter') {
+    return '/login/admin-dokter'
+  }
+
+  if (patientRoutes.includes(to.path) && role !== 'pasien') {
+    return getHomeRouteByRole(role)
+  }
+})
+
 export default router
