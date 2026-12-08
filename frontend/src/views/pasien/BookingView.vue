@@ -341,19 +341,6 @@ const formatDateIndo = (dateStr) => {
   return `${dayName}, ${dayNum} ${monthName} ${y}`
 }
 
-// Sensor / Masking Email (contoh: r***i@gmail.com)
-const maskedEmail = computed(() => {
-  const email = String(activeUser.value.email || '').trim()
-  if (!email) return '-'
-  const parts = email.split('@')
-  if (parts.length !== 2) return email
-  const [name, domain] = parts
-  if (name.length <= 2) {
-    return `${name[0]}*@${domain}`
-  }
-  return `${name[0]}***${name.slice(-1)}@${domain}`
-})
-
 // Data Hasil Booking untuk E-Tiket
 const bookingResult = ref({
   antreanId: null,
@@ -865,22 +852,8 @@ const handleDownloadTicket = async () => {
           </div>
         </div>
 
-        <!-- Kotak Info Pengingat Email -->
-        <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3.5 flex items-start gap-3 my-4">
-          <div class="w-6 h-6 rounded-md bg-[#6D314F] text-white flex items-center justify-center shrink-0 mt-0.5">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="4" width="20" height="16" rx="2" />
-              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-            </svg>
-          </div>
-          <p class="text-xs text-[#2D2428] leading-relaxed m-0">
-            <strong class="font-bold text-[#1F1A1D] block mb-0.5">Pengingat Email Otomatis:</strong>
-            Sistem akan mengunci 1 slot kuota dan mengirimkan reminder H-1 Hari sebelum estimasi praktek dimulai ke email Anda.
-          </p>
-        </div>
-
         <!-- Tombol Aksi -->
-        <div class="flex flex-col gap-2">
+        <div class="flex flex-col gap-2 mt-4">
           <button
             type="button"
             @click="handleSaveBooking"
@@ -1033,22 +1006,8 @@ const handleDownloadTicket = async () => {
           </div>
         </div>
 
-        <!-- Kotak Info Pengingat Email H-1 Jam -->
-        <div class="bg-[#FCE3EE] border border-[#D8B4C6] rounded-xl p-3.5 flex items-start gap-3 my-3">
-          <div class="w-6 h-6 rounded-md bg-[#6D314F] text-white flex items-center justify-center shrink-0 mt-0.5">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="4" width="20" height="16" rx="2" />
-              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-            </svg>
-          </div>
-          <p class="text-xs text-[#2D2428] leading-relaxed m-0">
-            <strong class="font-bold text-[#1F1A1D] block mb-0.5">Pengingat Email H-1 Jam Aktif :</strong>
-            Notifikasi barcode check-in &amp; estimasi antrean telah dijadwalkan otomatis ke email pasien ({{ maskedEmail }}).
-          </p>
-        </div>
-
         <!-- Tombol Aksi Akhir -->
-        <div class="flex flex-col gap-2 mt-2">
+        <div class="flex flex-col gap-2 mt-3">
           <button
             type="button"
             @click="handleDownloadTicket"
