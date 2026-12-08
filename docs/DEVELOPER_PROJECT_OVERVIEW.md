@@ -20,6 +20,7 @@ Dokumen ini menjelaskan arsitektur teknis, struktur direktori, fungsi setiap fil
    - **Framework**: Vue 3 (`^3.5.42`) menggunakan Composition API (`<script setup>`).
    - **Build Tool & Styling**: Vite (`^8.2.2`) + Tailwind CSS v4 (`@tailwindcss/vite: ^4.3.5`).
    - **Routing & HTTP Client**: Vue Router (`^5.5.1`) & Axios (`^1.21.1`) dengan Request Interceptor untuk penyisipan otomatis header `Authorization: Bearer <token>`.
+   - **QR Code & Kamera Scanner**: `qrcode` (`QRCode.toDataURL` / `QRCode.toCanvas`) untuk membuat QR e-tiket & PDF yang *scannable*, serta `html5-qrcode` untuk memindai QR melalui kamera perangkat atau unggah gambar di loket admin.
    - **Target Base URL API**: `VITE_API_BASE_URL || 'http://localhost:8080/api'`.
 
 ---
@@ -34,7 +35,7 @@ flowchart LR
     THROTTLE --> AUTH["Middleware jwt.auth\n(JwtAuthenticate)"]
     AUTH --> RBAC["Middleware role:...\n(CheckRole)"]
     RBAC --> REQ["FormRequest Validation\n(LoginRequest / RegisterPatientRequest)"]
-    REQ --> CTRL["API Controllers\n(10 Controllers)"]
+    REQ --> CTRL["API Controllers\n(11 Controllers)"]
     CTRL --> SVC["Services\n(JwtService, RecaptchaService, QuotaEngineService)"]
     CTRL --> MAIL["Mailables + Blade\n(SMTP smtp.gmail.com:587)"]
     CTRL --> MODEL["Eloquent Models\n(AES-256 Encrypted Casts)"]
@@ -45,12 +46,13 @@ flowchart LR
 1. **Entry & Exception Rendering (`backend/bootstrap/app.php`)**:
    - Seluruh route `/api/*` otomatis merender exception sebagai JSON (`shouldRenderJsonWhen`), mendaftarkan alias middleware `jwt.auth` dan `role`.
 2. **Dual Prefix Routing (`backend/routes/api.php`)**:
-   - Seluruh 52 endpoint aktif didaftarkan lewat closure `$registerApiRoutes` agar tersedia identik di `/api/v1/...` maupun `/api/...`.
+   - Seluruh endpoint aktif didaftarkan lewat closure `$registerApiRoutes` agar tersedia identik di `/api/v1/...` maupun `/api/...`.
 3. **Throttling (`backend/app/Providers/AppServiceProvider.php`)**:
    - `api`: 60 req/menit (per `user_id` atau IP).
    - `login`: 5 percobaan/menit (per `identifier`/`email`/`nik` + IP).
    - `otp`: 5 percobaan/menit per IP.
    - `otp_resend`: 3 permintaan/menit per IP.
+   - `forgot_password`: 5 percobaan/menit (per `nik`/`email`/`reset_session_id` + IP).
 4. **Stateless Auth & Role Guard**:
    - `JwtAuthenticate` mengekstrak `Bearer` token, mendekode payload HS256 lewat `JwtService`, memuat relasi profil (`pasien.poli`, `dokter.poli`, `staf`), memeriksa `user_status === 'aktif'`, dan mengikat `$user` ke request.
    - `CheckRole` mengecek apakah `$user->user_role` termasuk dalam daftar peran yang diizinkan (`pasien`, `dokter`, `staf`).
@@ -173,6 +175,7 @@ erDiagram
 | :--- | :--- | :--- |
 | `RegisterController.php` | **US-01** | `register` (auto-ID `USR-PAS-XXXX`, auto-RM `RM-YYYY-XXXX`, auto-decode gender/tanggal lahir dari NIK `parseNikDetails`), `checkNik`, `getPoliList`. |
 | `LoginController.php` | **US-01** | `login` (reCAPTCHA + wajib NIK untuk pasien / wajib Email untuk dokter & staf + kirim Email OTP 6 digit di Cache 5 menit), `verifyOtp` (maks. 5 salah sebelum sesi terkunci + terbit JWT), `resendOtp`, `me`, `updateProfile` (`PUT /me`), `changePassword` (`PUT /me/password`), `logout`. |
+| `PasswordResetController.php` | **US-01** | `forgotPassword` (validasi 16 digit NIK + Email + reCAPTCHA + kirim OTP reset via SMTP), `resendOtp`, `verifyOtp` (konsumsi OTP sekali pakai + terbit `reset_token` SHA-256), `resetPassword` (validasi `reset_token` + update password bcrypt). |
 | `BookingController.php` | **US-03** | `getDokterList`, `cekKuota`, `store` (booking online + cegah duplikasi hari sama + kirim `BookingConfirmedMail`), `getTiket`, `cancel`, `ubahJadwal` (`PUT /booking/{id}/ubah-jadwal` tanpa mengganti kode QR e-tiket). |
 | `QueueTrackerController.php` | **US-02** | `antreanSaya` (`?tipe=aktif|riwayat|semua`), `liveTracking` (nomor sedang dilayani, sisa pasien di depan, estimasi tunggu 10 menit/pasien), `poliHariIni`, `tvDisplay` (status per poli, `nama_loket`, `teks_tts`, `panggilan_terbaru`, `daftar_antrean_berikutnya`). |
 | `LoketController.php` | **US-04 & US-08** | `checkInQr` (validasi tanggal hari ini), `pendaftaranWalkin` (pasien lama via `pasien_user_id` atau pasien baru + langsung `menunggu`), `cariPasien` (cari by NIK tepat 16 digit atau keyword `q`), `panggil` & `panggilUlang` (increment `antrean_panggilan_ke` + `QueueCalledMail` via SMTP), `lewati`, `layani` (`staf` dan `dokter` pemilik antrean), `selesai`, `antreanHariIni`. |
@@ -185,34 +188,36 @@ erDiagram
 #### G. Mailables, Email Views & Tests
 | Path File | Fungsi |
 | :--- | :--- |
-| `app/Mail/OtpMail.php` + `resources/views/emails/otp.blade.php` | Template email OTP 6 digit dengan batas kedaluwarsa. |
+| `app/Mail/OtpMail.php` + `resources/views/emails/otp.blade.php` | Template email OTP 6 digit verifikasi login dengan batas kedaluwarsa. |
+| `app/Mail/ResetPasswordOtpMail.php` + `resources/views/emails/reset_password_otp.blade.php` | Template email OTP 6 digit khusus pemulihan/reset kata sandi via SMTP. |
 | `app/Mail/BookingConfirmedMail.php` + `resources/views/emails/booking_confirmed.blade.php` | Template e-Tiket janji temu dengan nomor antrean & kode QR check-in. |
 | `app/Mail/QueueCalledMail.php` + `resources/views/emails/queue_called.blade.php` | Template email panggilan giliran pasien (pengganti notifikasi WhatsApp). |
-| `tests/Feature/*.php` | 8 suite uji fitur + 1 unit test (64 test cases, 686 assertions): `AuthLoginTest`, `PatientRegistrationTest`, `SecurityFeaturesTest`, `BookingTest`, `QueueTrackerTest`, `LoketTest`, `DokterPoliAndRekamMedisTest`, `AdminJadwalAndLaporanTest`. |
+| `tests/Feature/*.php` | 9 suite uji fitur + 1 unit test (73 test cases, 751 assertions): `AuthLoginTest`, `PasswordResetTest`, `PatientRegistrationTest`, `SecurityFeaturesTest`, `BookingTest`, `QueueTrackerTest`, `LoketTest`, `DokterPoliAndRekamMedisTest`, `AdminJadwalAndLaporanTest`. |
 
 ### 4.3 Frontend (`frontend/`)
 | Path File | Fungsi |
 | :--- | :--- |
-| `package.json`, `vite.config.js`, `index.html`, `src/assets/main.css` | Konfigurasi Vue 3 + Vite 8 + Tailwind CSS v4 dengan font `Plus Jakarta Sans` dan tema dasar `#FFF7FA` / aksen `#6D314F`. |
-| `src/services/api.js` | Instance Axios (`baseURL: http://localhost:8080/api`) dengan interceptor penyisip Bearer token dari `localStorage.getItem('token')`. |
-| `src/router/router.js` & `src/router/index.js` | Definisi rute SPA untuk Auth (`/login`, `/register`, `/verifikasi-otp`), Pasien (`/beranda`, `/booking`, `/riwayat`, `/profil`), Dokter (`/dokter`), Admin (`/admin`, `/admin/pendaftaran`, `/admin/jadwal`, `/admin/laporan`), dan TV (`/tv`). |
-| `src/layouts/PatientLayout.vue` & `src/components/*` | Layout responsif mobile-first (max-width 430px) untuk pasien beserta `PatientHeader.vue`, `PatientBottomNav.vue`, dan modal konfirmasi keluar `AdminLogoutModal.vue`. |
-| `src/views/auth/*.vue` | `LoginView.vue` (widget reCAPTCHA v2), `OtpView.vue` (verifikasi 6 digit + countdown), `RegisterView.vue` (auto-check NIK). |
-| `src/views/pasien/*.vue` | `BerandaView.vue` (live tracker + reschedule), `BookingView.vue` (stepper booking + cek kuota + e-tiket), `RiwayatView.vue` (RME terdekripsi), `ProfilView.vue` (edit profil `PUT /me` & sandi `PUT /me/password`). |
+| `package.json`, `vite.config.js`, `index.html`, `src/assets/main.css` | Konfigurasi Vue 3 + Vite 8 + Tailwind CSS v4 dengan font `Plus Jakarta Sans`, library `qrcode` & `html5-qrcode`, serta tema `#FFF7FA` / `#6D314F`. |
+| `src/services/api.js` | Instance Axios (`baseURL: VITE_API_BASE_URL \|\| 'http://localhost:8080/api'`) dengan interceptor Bearer token dan modul `authApi`, `publicApi`, `pasienApi`, `dokterApi`, `loketApi`, `adminApi`. |
+| `src/router/router.js` & `src/router/index.js` | Definisi rute SPA untuk Auth (`/login`, `/register`, `/verifikasi-otp`, `/lupa-kata-sandi`, `/lupa-kata-sandi/verifikasi-otp`, `/reset-kata-sandi`), Pasien (`/beranda`, `/booking`, `/riwayat`, `/profil`), Dokter (`/dokter`), Admin (`/admin`, `/admin/pendaftaran`, `/admin/jadwal`, `/admin/laporan`), dan TV (`/tv`). |
+| `src/layouts/PatientLayout.vue`, `src/components/*`, `src/utils/*` | Layout responsif mobile-first pasien (`PatientHeader.vue`, `PatientBottomNav.vue`), `AdminLogoutModal.vue`, `QrCodeDisplay.vue` (generator QR nyata via `qrcode`), `ticketPdf.js` (e-Tiket PDF dengan QR scannable), dan `reportExport.js`. |
+| `src/views/auth/*.vue` | `LoginView.vue` & `AdminDokterLoginView.vue` (widget reCAPTCHA v2), `OtpView.vue` (verifikasi 6 digit + countdown), `RegisterView.vue` (auto-check NIK), serta alur lupa sandi (`ForgotPasswordView.vue`, `ForgotPasswordOtpView.vue`, `ResetPasswordView.vue`). |
+| `src/views/pasien/*.vue` | `BerandaView.vue` (live tracker + modal QR tiket + reschedule), `BookingView.vue` (stepper booking H+1..H+7 + cek kuota + e-tiket QR & PDF), `RiwayatView.vue` (RME terdekripsi), `ProfilView.vue` (edit profil `PUT /me` & sandi `PUT /me/password`). |
 | `src/views/dokter/DokterDashboardView.vue` | Antrean dokter poliklinik hari ini, lihat riwayat pasien, form pemeriksaan ICD-10 + tanda vital + tindakan + resep + catatan dokter. |
-| `src/views/admin/*.vue` | `DashboardView.vue` (scan QR check-in, panggil/recall/skip/layani), `PendaftaranView.vue` (walk-in + cek NIK), `JadwalKuotaView.vue` (jadwal, kuota, status cuti), `LaporanView.vue` (tabel kunjungan + cetak PDF + ekspor CSV). |
+| `src/views/admin/*.vue` | `DashboardView.vue` (scanner kamera `html5-qrcode` + scan dari gambar + input manual check-in QR, panggil/recall/skip/layani), `PendaftaranView.vue` (walk-in + cek NIK), `JadwalKuotaView.vue` (jadwal, kuota, status cuti), `LaporanView.vue` (tabel kunjungan + cetak PDF + ekspor CSV). |
 | `src/views/tv/TvDisplayView.vue` | Tampilan monitor TV ruang tunggu dengan polling `/display/tv`, Web Audio API ding-dong chime, dan Web Speech Synthesis (`id-ID`) untuk pengumuman suara otomatis. |
 
 ---
 
 ## 5. Cara Kerja Fitur Utama & Aturan Bisnis
 
-1. **Autentikasi Role-Aware & Two-Factor Email OTP**:
+1. **Autentikasi Role-Aware, Two-Factor Email OTP & Reset Sandi SMTP**:
    - Registrasi (`POST /register`) menerbitkan `USR-PAS-XXXX`, `RM-YYYY-XXXX`, dan mengekstrak tanggal lahir + jenis kelamin dari struktur NIK Indonesia (tanggal lahir wanita pada NIK ditambah +40).
    - Login (`POST /login`) memverifikasi reCAPTCHA v2 lalu memisahkan aturan autentikasi berdasarkan peran: **Pasien wajib memakai NIK (16 digit)**, sedangkan **Dokter dan Admin wajib memakai Email**. Password diverifikasi dengan bcrypt, kemudian OTP 6 digit disimpan di `Cache` selama 300 detik dan dikirim ke email pengguna via SMTP Gmail TLS.
    - Verifikasi OTP (`POST /verify-otp`) bersifat *single-use*; jika salah 5 kali, sesi langsung dihapus (`locked`).
+   - Pemulihan Kata Sandi (`POST /forgot-password` $\rightarrow$ `/forgot-password/verify-otp` $\rightarrow$ `/reset-password`): memvalidasi kecocokan 16 digit NIK + email + reCAPTCHA, mengirim OTP reset sandi via SMTP (`ResetPasswordOtpMail`), menukar OTP sekali pakai dengan `reset_token` (SHA-256, TTL 600 detik), lalu memperbarui hash password pengguna.
 2. **Quota Engine & Reschedule Tanpa Ganti QR**:
-   - Booking online (`POST /booking`) hanya mengizinkan tanggal antara **Hari H hingga H+7** (`isDateAllowed`) pada hari dokter memiliki jadwal berstatus `aktif`, serta membatasi 1 pasien maksimal 1 antrean aktif pada tanggal yang sama.
+   - Booking online (`POST /booking`) hanya mengizinkan tanggal antara **esok hari (H+1) hingga H+7** (`isDateAllowed`) pada hari dokter memiliki jadwal berstatus `aktif`, serta membatasi 1 pasien maksimal 1 antrean aktif pada tanggal yang sama.
    - Alokasi nomor antrean menggunakan baris terkunci (`lockForUpdate()`) per poliklinik & tanggal agar tidak pernah terjadi nomor ganda.
    - Reschedule (`PUT /booking/{id}/ubah-jadwal`) memperbarui tanggal/dokter/nomor antrean sambil tetap mempertahankan `antrean_id` dan `antrean_qr_code`.
 3. **Alur Loket -> Dokter -> Rekam Medis AES-256**:

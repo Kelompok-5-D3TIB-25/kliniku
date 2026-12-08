@@ -71,11 +71,13 @@ Agar workspace pengembangan lokal (`backend/` & `frontend/` beserta Docker-nya) 
 Jalankan perintah berikut dari root proyek `kliniku/`:
 
 ```bash
-# 1. Pastikan migrasi & seeder terbaru sudah dijalankan di Docker lokal
-docker exec kliniku php artisan migrate:fresh --seed
+# 1. Pastikan migrasi & seeder terbaru sudah dijalankan di Docker Compose lokal
+cd backend
+docker compose exec app php artisan migrate:fresh --seed
 
-# 2. Export database lengkap dari container kliniku-db
-docker exec kliniku-db mysqldump -ukliniku -psecret kliniku > kliniku_production.sql
+# 2. Export database lengkap dari service db
+docker compose exec -T db mysqldump -ukliniku -psecret kliniku > ../kliniku_production.sql
+cd ..
 
 # 3. Konversi collation MySQL 8.4 agar kompatibel dengan phpMyAdmin / MariaDB InfinityFree
 sed -i 's/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g' kliniku_production.sql
@@ -107,28 +109,24 @@ Verifikasi bahwa folder `frontend/dist/` telah terbuat berisi `index.html`, `log
 Jalankan rangkaian perintah berikut dari root `kliniku/` untuk menyusun struktur `/htdocs` siap upload:
 
 ```bash
-# 1. Buat folder staging bersih
-rm -rf deploy_stage && mkdir -p deploy_stage
+# 1. Masuk ke folder backend (lokasi docker-compose.yml; backend/ ter-mount ke /var/www/html)
+cd backend
 
-# 2. Salin hasil build Frontend (index.html, assets/, logo-kliniku.png) ke root staging
-cp -r frontend/dist/* deploy_stage/
+# 2. Buat folder staging bersih di dalam backend/deploy_stage agar terbaca oleh service app
+rm -rf ../deploy_stage deploy_stage && mkdir -p deploy_stage
 
-# 3. Salin kode Backend yang dibutuhkan di produksi
-cp -r backend/app deploy_stage/
-cp -r backend/bootstrap deploy_stage/
-cp -r backend/config deploy_stage/
-cp -r backend/database deploy_stage/
-cp -r backend/resources deploy_stage/
-cp -r backend/routes deploy_stage/
-cp backend/composer.json deploy_stage/
-cp backend/composer.lock deploy_stage/
+# 3. Salin hasil build Frontend (index.html, assets/, logo-kliniku.png) ke root staging
+cp -r ../frontend/dist/* deploy_stage/
 
-# 4. Bersihkan file yang tidak perlu dari database/ dan bootstrap/cache/
+# 4. Salin kode Backend yang dibutuhkan di produksi
+cp -r app bootstrap config database resources routes composer.json composer.lock deploy_stage/
+
+# 5. Bersihkan file yang tidak perlu dari database/ dan bootstrap/cache/
 rm -f deploy_stage/database/kliniku_dump.sql
 rm -rf deploy_stage/database/factories
 rm -f deploy_stage/bootstrap/cache/*.php
 
-# 5. Buat struktur folder storage/ kosong yang bersih & writable
+# 6. Buat struktur folder storage/ kosong yang bersih & writable
 mkdir -p deploy_stage/storage/app/public \
          deploy_stage/storage/app/private \
          deploy_stage/storage/framework/cache/data \
@@ -137,15 +135,19 @@ mkdir -p deploy_stage/storage/app/public \
          deploy_stage/storage/framework/views \
          deploy_stage/storage/logs
 
-# 6. Install vendor/ khusus produksi (--no-dev) di dalam folder staging
-docker run --rm --entrypoint composer -v "$(pwd)/deploy_stage:/app" -w /app shinsenter/laravel:php8.4-nginx \
-  install --no-dev --optimize-autoloader --no-interaction
+# 7. Install vendor/ khusus produksi (--no-dev) lewat Docker Compose
+#    (--no-scripts dipakai karena file artisan & .env tidak disertakan di deploy_stage)
+docker compose exec app composer install \
+  --no-dev --optimize-autoloader --no-scripts --no-interaction \
+  --working-dir=/var/www/html/deploy_stage
 
-# 7. Hapus composer.json & composer.lock setelah vendor terpasang (opsional agar tidak terekspos)
+# 8. Hapus composer.json & composer.lock lalu pindahkan staging ke root proyek (../deploy_stage)
 rm -f deploy_stage/composer.json deploy_stage/composer.lock
+mv deploy_stage ../deploy_stage
+cd ..
 ```
 
-> **Catatan**: `--entrypoint composer` wajib disertakan jika memakai image `shinsenter/laravel:php8.4-nginx` agar container langsung mengeksekusi Composer tanpa menjalankan entrypoint webserver penuh. Sebagai alternatif, jika `composer` dan PHP >= 8.3 sudah terpasang langsung di mesin host, Anda bisa menjalankan `composer install --no-dev --optimize-autoloader --working-dir=deploy_stage`.
+> **Catatan**: Semua perintah Docker dijalankan melalui `docker compose exec` dari dalam `backend/` karena `backend/docker-compose.yml` me-mount `.:/var/www/html`. Jika `composer` dan PHP >= 8.3 terpasang di mesin host, Anda juga bisa menjalankan `composer install --no-dev --optimize-autoloader --no-scripts --working-dir=deploy_stage`.
 
 ---
 
@@ -364,6 +366,9 @@ Setelah seluruh berkas dan database siap, uji komponen berikut melalui browser:
    - **Pasien**: Login di `/login` dengan NIK `3372020912254658` & password `Pasien123!`, centang reCAPTCHA v2 $\rightarrow$ Cek OTP masuk ke email `lintarkertapati@student.uns.ac.id` $\rightarrow$ Verifikasi OTP $\rightarrow$ Pastikan masuk ke `/beranda` dan `GET /api/me` sukses (`200 OK`).
    - **Dokter**: Login di `/login` dengan email `sitinurhaliza4523@gmail.com` & password `Dokter123!` $\rightarrow$ Verifikasi OTP $\rightarrow$ Pastikan masuk ke `/dokter`.
    - **Admin Loket**: Login di `/login` dengan email `rinawijayanti771@gmail.com` & password `Admin123!` $\rightarrow$ Verifikasi OTP $\rightarrow$ Pastikan masuk ke `/admin`.
+5. **Uji Lupa Kata Sandi, QR Code & Scanner Kamera**:
+   - **Lupa Kata Sandi (`/lupa-kata-sandi`)**: Masukkan NIK `3179093398983928` & email `jakesim0067@gmail.com` + reCAPTCHA $\rightarrow$ pastikan menerima email OTP reset kata sandi via SMTP.
+   - **QR Code & Kamera Scanner**: Pastikan situs diakses melalui **`https://`** (wajib agar izin kamera `html5-qrcode` aktif di browser), buat booking (H+1 s/d H+7) atau unduh e-tiket PDF, lalu uji pemindaian QR lewat **Aktifkan Kamera Scanner** atau **Scan dari Gambar** di `/admin`.
 
 ---
 
