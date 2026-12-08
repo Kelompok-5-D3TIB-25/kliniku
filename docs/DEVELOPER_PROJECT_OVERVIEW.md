@@ -57,7 +57,7 @@ flowchart LR
    - `JwtAuthenticate` mengekstrak `Bearer` token, mendekode payload HS256 lewat `JwtService`, memuat relasi profil (`pasien.poli`, `dokter.poli`, `staf`), memeriksa `user_status === 'aktif'`, dan mengikat `$user` ke request.
    - `CheckRole` mengecek apakah `$user->user_role` termasuk dalam daftar peran yang diizinkan (`pasien`, `dokter`, `staf`).
 5. **Transaksi & Konsistensi Data**:
-   - Operasi kritis (pembuatan `user_id` sekuensial `USR-PAS-XXXX` / `USR-DOC-XXX`, penerbitan nomor RM `RM-YYYY-XXXX`, alokasi nomor antrean `UM-001` oleh `QuotaEngineService`, dan penyimpanan `RekamMedis` sekaligus penyelesaian `Antrean`) dibungkus `DB::transaction()` dan `lockForUpdate()` untuk mencegah *race condition*.
+   - Operasi kritis (pembuatan `user_id` sekuensial `USR-PAS-XXXX` / `USR-DOC-XXX`, penerbitan nomor RM `RM-YYYY-XXXX`, pengecekan kuota booking, alokasi nomor antrean `UM-001` oleh `QuotaEngineService`, dan penyimpanan `RekamMedis` sekaligus penyelesaian `Antrean`) dibungkus `DB::transaction()` dan `lockForUpdate()` untuk mencegah *race condition* (termasuk pencegahan *oversell* kuota dokter saat dua pasien memesan slot terakhir bersamaan).
 
 ---
 
@@ -168,7 +168,7 @@ erDiagram
 | `app/Http/Requests/LoginRequest.php` | Normalisasi multi-alias reCAPTCHA & kredensial (`identifier` / `email` / `nik`), memvalidasi format 16-digit NIK atau email valid. |
 | `app/Services/JwtService.php` | Encode & decode JWT HS256 menggunakan `firebase/php-jwt`. |
 | `app/Services/RecaptchaService.php` | Mengirim verifikasi token ke `https://www.google.com/recaptcha/api/siteverify` (dengan bypass token khusus saat `local`/`testing`). |
-| `app/Services/QuotaEngineService.php` | Mesin aturan bisnis booking: validasi rentang H-7 s/d Hari H, pengecekan status jadwal & sisa kuota dokter, pembangkitan nomor antrean atomik per poli per tanggal (`UM-001`, `GER-001`, `KIA-001`, `GIG-001`, `KND-001`) dengan `lockForUpdate()`, dan pembangkitan token QR `KLN-QR-<32hex>`. |
+| `app/Services/QuotaEngineService.php` | Mesin aturan bisnis booking: validasi rentang H-7 s/d Hari H, pengecekan status jadwal & sisa kuota dokter (dengan opsi *row lock* `lockForUpdate()` pada jadwal dan rentang antrean agar kuota tidak *oversell* saat request bersamaan), pembangkitan nomor antrean atomik per poli per tanggal (`UM-001`, `GER-001`, `KIA-001`, `GIG-001`, `KND-001`) dengan `lockForUpdate()`, dan pembangkitan token QR `KLN-QR-<32hex>`. |
 
 #### F. API Controllers (`backend/app/Http/Controllers/Api/`)
 | Controller | Scope User Story | Tanggung Jawab Utama |

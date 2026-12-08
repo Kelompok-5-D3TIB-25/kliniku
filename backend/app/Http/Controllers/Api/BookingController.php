@@ -191,8 +191,8 @@ class BookingController extends Controller
         // 3. Eksekusi Quota Engine & Transaction
         try {
             $antrean = DB::transaction(function () use ($user, $dokterUserId, $tanggal, $request) {
-                // Check quota under lock
-                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($dokterUserId, $tanggal);
+                // Check quota under row lock (serializes concurrent bookings)
+                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($dokterUserId, $tanggal, true);
 
                 if (!$quotaStatus['available']) {
                     throw new \DomainException($quotaStatus['message']);
@@ -220,7 +220,7 @@ class BookingController extends Controller
                 ]);
 
                 return $newAntrean;
-            });
+            }, 3);
 
             $antrean->load(['dokter.user', 'poli', 'pasien.user', 'jadwal']);
 
@@ -457,7 +457,7 @@ class BookingController extends Controller
                 $oldPoliId = $lockedAntrean->antrean_poli_id;
                 $isSameSlot = ($newDokterUserId === $lockedAntrean->antrean_dokter_user_id && $newTanggal === $oldTanggal);
 
-                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($newDokterUserId, $newTanggal);
+                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($newDokterUserId, $newTanggal, true);
 
                 if (!isset($quotaStatus['jadwal'])) {
                     throw new \DomainException($quotaStatus['message']);
@@ -488,7 +488,7 @@ class BookingController extends Controller
                 $lockedAntrean->save();
 
                 return $lockedAntrean;
-            });
+            }, 3);
 
             $updated->load(['dokter.user', 'poli', 'pasien.user', 'jadwal']);
 

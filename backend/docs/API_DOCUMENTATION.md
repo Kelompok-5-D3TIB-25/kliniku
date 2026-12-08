@@ -575,6 +575,7 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
   }
 }
 ```
+> **Catatan**: `cek-kuota` hanya pengecekan awal (advisory) untuk tampilan. Keputusan final kuota diambil ulang secara atomik saat booking benar-benar dibuat.
 
 #### 3.2.3 Buat Pemesanan Antrean Online
 - **Endpoint**: `POST /api/v1/booking` *(alias: `/api/booking`)*
@@ -610,6 +611,7 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
   }
 }
 ```
+> **Kunci Kuota (Anti-Oversell)**: Pengecekan kuota dilakukan di dalam transaksi database dengan *row lock* pada jadwal dokter dan rentang antrean tanggal tersebut. Jika dua pasien memesan slot terakhir secara bersamaan, hanya satu yang mendapat `201 Created`; yang lain ditolak `422` dengan pesan `"Kuota dokter untuk tanggal ini telah penuh (...)"`.
 
 #### 3.2.4 Detail E-Tiket & QR Code
 - **Endpoint**: `GET /api/v1/booking/{id}/tiket` *(alias: `/api/booking/{id}/tiket`)*
@@ -650,7 +652,7 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
 #### 3.2.5 Ubah Jadwal Booking (`PUT /api/booking/{id}/ubah-jadwal`)
 - **Endpoint**: `PUT /api/v1/booking/{id}/ubah-jadwal` *(alias: `/api/booking/{id}/ubah-jadwal`)*
 - **Akses**: `Bearer Token` (`role:pasien`)
-- **Deskripsi**: Mengubah tanggal periksa dan/atau dokter tanpa mengganti `antrean_id` maupun kode QR e-tiket (`antrean_qr_code`). Hanya berlaku selama status tiket masih `menunggu_checkin`. Jika tanggal atau poli berubah, nomor antrean baru diterbitkan secara berurutan pada tanggal tujuan dan salinan e-tiket terbaru dikirimkan ke email pasien.
+- **Deskripsi**: Mengubah tanggal periksa dan/atau dokter tanpa mengganti `antrean_id` maupun kode QR e-tiket (`antrean_qr_code`). Hanya berlaku selama status tiket masih `menunggu_checkin`. Jika tanggal atau poli berubah, nomor antrean baru diterbitkan secara berurutan pada tanggal tujuan dan salinan e-tiket terbaru dikirimkan ke email pasien. Kuota dokter tujuan juga diperiksa secara atomik (dengan *row lock*) sehingga slot terakhir tidak bisa dipakai dua pasien sekaligus.
 - **Payload Request**:
 ```json
 {
@@ -859,6 +861,7 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
 }
 ```
 - **Response Berhasil (`201 Created`)**: Langsung menghasilkan nomor antrean berstatus `menunggu` dan data cetak printer termal.
+- **Aturan Kuota**: Kuota dokter hari itu diperiksa di dalam transaksi dengan *row lock*, sehingga pendaftaran walk-in dan booking online tidak dapat melebihi kuota meskipun diproses bersamaan. Jika kuota penuh, respons `422` dengan pesan `"Kuota dokter untuk tanggal ini telah penuh (...)"`.
 
 #### 3.4.4 Monitoring Antrean Loket Hari Ini
 - **Endpoint**: `GET /api/v1/loket/antrean-hari-ini` *(alias: `/api/loket/antrean-hari-ini`)*

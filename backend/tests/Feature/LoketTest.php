@@ -170,6 +170,58 @@ class LoketTest extends TestCase
         User::where('user_nik', $uniqueNik)->delete();
     }
 
+    public function test_pendaftaran_walkin_is_rejected_when_quota_is_full(): void
+    {
+        $this->ensureDoctorHasTodaySchedule('USR-DOC-001');
+        $stafToken = $this->getStafToken();
+        $today = Carbon::today()->toDateString();
+
+        $jadwal = Jadwal::where('jadwal_dokter_user_id', 'USR-DOC-001')
+            ->where('jadwal_hari', Carbon::today()->dayOfWeekIso)
+            ->firstOrFail();
+        $originalQuota = $jadwal->jadwal_kuota;
+        $jadwal->update(['jadwal_kuota' => 1]);
+
+        Antrean::where('antrean_dokter_user_id', 'USR-DOC-001')
+            ->where('antrean_tanggal', $today)
+            ->delete();
+
+        $firstNik = '337202' . str_pad((string) rand(1000000000, 9999999999), 10, '0', STR_PAD_LEFT);
+        $secondNik = '337203' . str_pad((string) rand(1000000000, 9999999999), 10, '0', STR_PAD_LEFT);
+
+        try {
+            // First walk-in consumes the only remaining slot
+            $first = $this->withHeader('Authorization', 'Bearer ' . $stafToken)
+                ->postJson('/api/v1/loket/pendaftaran-walkin', [
+                    'nik' => $firstNik,
+                    'nama' => 'Pasien Walk-in Satu',
+                    'nowa' => '081200001111',
+                    'dokter_user_id' => 'USR-DOC-001',
+                    'keluhan' => 'Demam',
+                ]);
+            $first->assertStatus(201);
+
+            // Second walk-in must be rejected: quota is full
+            $second = $this->withHeader('Authorization', 'Bearer ' . $stafToken)
+                ->postJson('/api/v1/loket/pendaftaran-walkin', [
+                    'nik' => $secondNik,
+                    'nama' => 'Pasien Walk-in Dua',
+                    'nowa' => '081200002222',
+                    'dokter_user_id' => 'USR-DOC-001',
+                    'keluhan' => 'Batuk',
+                ]);
+
+            $second->assertStatus(422);
+            $this->assertStringContainsString('telah penuh', $second->json('message'));
+        } finally {
+            $jadwal->update(['jadwal_kuota' => $originalQuota]);
+            Antrean::where('antrean_dokter_user_id', 'USR-DOC-001')
+                ->where('antrean_tanggal', $today)
+                ->delete();
+            User::whereIn('user_nik', [$firstNik, $secondNik])->delete();
+        }
+    }
+
     public function test_queue_calling_sends_email_notification_and_tv_tts(): void
     {
         Mail::fake();

@@ -1605,7 +1605,7 @@ class QuotaEngineService
         return $days[$dayOfWeekIso] ?? 'Senin';
     }
 
-    public function getDoctorQuotaStatus(string $dokterUserId, string $tanggal): array
+    public function getDoctorQuotaStatus(string $dokterUserId, string $tanggal, bool $lockForBooking = false): array
     {
         $targetCarbon = Carbon::parse($tanggal);
         $dayOfWeek = $targetCarbon->dayOfWeekIso;
@@ -1619,9 +1619,16 @@ class QuotaEngineService
             ];
         }
 
-        $jadwal = Jadwal::where('jadwal_dokter_user_id', $dokterUserId)
-            ->where('jadwal_hari', $dayOfWeek)
-            ->first();
+        $jadwalQuery = Jadwal::where('jadwal_dokter_user_id', $dokterUserId)
+            ->where('jadwal_hari', $dayOfWeek);
+
+        if ($lockForBooking) {
+            // Deterministic row choice + row lock: every booking path for this
+            // doctor/date must wait here, so quota checks run one at a time.
+            $jadwalQuery->orderBy('jadwal_id')->lockForUpdate();
+        }
+
+        $jadwal = $jadwalQuery->first();
 
         if (!$jadwal) {
             return [
@@ -1642,10 +1649,17 @@ class QuotaEngineService
 
         $maxQuota = $jadwal->jadwal_kuota ?: ($dokter->dokter_kuotaharian ?: 25);
 
-        $bookedCount = Antrean::where('antrean_dokter_user_id', $dokterUserId)
+        $bookedQuery = Antrean::where('antrean_dokter_user_id', $dokterUserId)
             ->where('antrean_tanggal', $tanggal)
-            ->where('antrean_status', '!=', 'batal')
-            ->count();
+            ->where('antrean_status', '!=', 'batal');
+
+        if ($lockForBooking) {
+            // Locking read: reads the latest committed rows (bypassing the
+            // transaction snapshot) and blocks concurrent inserts into this range.
+            $bookedQuery->lockForUpdate();
+        }
+
+        $bookedCount = $bookedQuery->count();
 
         $remaining = max(0, $maxQuota - $bookedCount);
         $isAvailable = $remaining > 0;
@@ -3160,8 +3174,8 @@ class BookingController extends Controller
         // 3. Eksekusi Quota Engine & Transaction
         try {
             $antrean = DB::transaction(function () use ($user, $dokterUserId, $tanggal, $request) {
-                // Check quota under lock
-                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($dokterUserId, $tanggal);
+                // Check quota under row lock (serializes concurrent bookings)
+                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($dokterUserId, $tanggal, true);
 
                 if (!$quotaStatus['available']) {
                     throw new \DomainException($quotaStatus['message']);
@@ -3189,7 +3203,7 @@ class BookingController extends Controller
                 ]);
 
                 return $newAntrean;
-            });
+            }, 3);
 
             $antrean->load(['dokter.user', 'poli', 'pasien.user', 'jadwal']);
 
@@ -3426,7 +3440,7 @@ class BookingController extends Controller
                 $oldPoliId = $lockedAntrean->antrean_poli_id;
                 $isSameSlot = ($newDokterUserId === $lockedAntrean->antrean_dokter_user_id && $newTanggal === $oldTanggal);
 
-                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($newDokterUserId, $newTanggal);
+                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($newDokterUserId, $newTanggal, true);
 
                 if (!isset($quotaStatus['jadwal'])) {
                     throw new \DomainException($quotaStatus['message']);
@@ -3457,7 +3471,7 @@ class BookingController extends Controller
                 $lockedAntrean->save();
 
                 return $lockedAntrean;
-            });
+            }, 3);
 
             $updated->load(['dokter.user', 'poli', 'pasien.user', 'jadwal']);
 
@@ -4020,8 +4034,8 @@ class LoketController extends Controller
 
         try {
             $antrean = DB::transaction(function () use ($request, $today) {
-                // 1. Cek kuota dokter hari ini
-                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($request->dokter_user_id, $today);
+                // 1. Cek kuota dokter hari ini (dengan row lock agar tidak oversell)
+                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($request->dokter_user_id, $today, true);
                 if (!$quotaStatus['available']) {
                     throw new \DomainException($quotaStatus['message']);
                 }
@@ -4097,7 +4111,7 @@ class LoketController extends Controller
                     'antrean_waktu_checkin' => Carbon::now(),
                     'antrean_catatan' => $request->keluhan,
                 ]);
-            });
+            }, 3);
 
             $antrean->load(['pasien.user', 'poli', 'dokter.user', 'jadwal']);
 

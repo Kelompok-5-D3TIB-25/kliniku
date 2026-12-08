@@ -60,8 +60,13 @@ class QuotaEngineService
 
     /**
      * Check doctor's schedule and quota on a specific date.
+     *
+     * Pass $lockForBooking = true when called inside a write transaction (booking,
+     * walk-in registration, reschedule). It locks the schedule row and the counted
+     * appointment range so concurrent requests for the same doctor/date are
+     * serialized and cannot both consume the last remaining slot.
      */
-    public function getDoctorQuotaStatus(string $dokterUserId, string $tanggal): array
+    public function getDoctorQuotaStatus(string $dokterUserId, string $tanggal, bool $lockForBooking = false): array
     {
         $targetCarbon = Carbon::parse($tanggal);
         $dayOfWeek = $targetCarbon->dayOfWeekIso; // 1 (Mon) - 7 (Sun)
@@ -76,9 +81,16 @@ class QuotaEngineService
         }
 
         // Check if doctor has active practice schedule on this day
-        $jadwal = Jadwal::where('jadwal_dokter_user_id', $dokterUserId)
-            ->where('jadwal_hari', $dayOfWeek)
-            ->first();
+        $jadwalQuery = Jadwal::where('jadwal_dokter_user_id', $dokterUserId)
+            ->where('jadwal_hari', $dayOfWeek);
+
+        if ($lockForBooking) {
+            // Deterministic row choice + row lock: every booking path for this
+            // doctor/date must wait here, so quota checks run one at a time.
+            $jadwalQuery->orderBy('jadwal_id')->lockForUpdate();
+        }
+
+        $jadwal = $jadwalQuery->first();
 
         if (!$jadwal) {
             return [
@@ -101,10 +113,17 @@ class QuotaEngineService
         $maxQuota = $jadwal->jadwal_kuota ?: ($dokter->dokter_kuotaharian ?: 25);
 
         // Count non-cancelled appointments for this doctor on this date
-        $bookedCount = Antrean::where('antrean_dokter_user_id', $dokterUserId)
+        $bookedQuery = Antrean::where('antrean_dokter_user_id', $dokterUserId)
             ->where('antrean_tanggal', $tanggal)
-            ->where('antrean_status', '!=', 'batal')
-            ->count();
+            ->where('antrean_status', '!=', 'batal');
+
+        if ($lockForBooking) {
+            // Locking read: reads the latest committed rows (bypassing the
+            // transaction snapshot) and blocks concurrent inserts into this range.
+            $bookedQuery->lockForUpdate();
+        }
+
+        $bookedCount = $bookedQuery->count();
 
         $remaining = max(0, $maxQuota - $bookedCount);
         $isAvailable = $remaining > 0;
