@@ -9,19 +9,19 @@ Sistem backend antarmuka pemrograman aplikasi (RESTful API) untuk layanan klinik
   - Auto-ekstraksi jenis kelamin & tanggal lahir dari NIK.
   - Penomoran User ID (`USR-PAS-XXXX`) dan Nomor Rekam Medis (`RM-YYYY-XXXX`) berurutan secara otomatis dengan row locking MySQL.
 - **Autentikasi Aman & Proteksi Bot**:
-  - Proteksi formulir login dengan **Google reCAPTCHA v2** ("Saya bukan robot").
-  - Otentikasi dua langkah dengan **FlowKirim WhatsApp Tap-to-Verify (`whatsapp_tap`)** via WhatsApp deep link.
-  - Pengelolaan sesi otentikasi berbasis **JSON Web Token (JWT Bearer HS256)**.
+  - Proteksi formulir login & lupa sandi dengan **Google reCAPTCHA v2** ("Saya bukan robot").
+  - Otentikasi dua langkah & reset kata sandi menggunakan **Email OTP 6-Digit via SMTP** (`smtp.gmail.com:587 TLS`).
+  - Pengelolaan sesi otentikasi berbasis **JSON Web Token (JWT Bearer HS256)** dan enkripsi rekam medis **AES-256-CBC**.
 - **Arsitektur Database**:
-  - MySQL 8.4 dengan integritas referensial dan foreign key cascading.
-  - Model data terstandarisasi untuk peran Pasien, Dokter, Staf, dan Poliklinik.
+  - MySQL 8.4 dengan integritas referensial, foreign key cascading, dan 13 migrasi skema.
+  - Model data terstandarisasi untuk peran Pasien, Dokter, Staf, Poliklinik, Jadwal, Antrean, dan Rekam Medis.
 
 ## Dokumentasi Lengkap
 
-Seluruh dokumentasi teknis dan panduan integrasi API tersimpan di direktori [docs/](file:///root/Melissa/kliniku/docs/):
+Seluruh dokumentasi teknis dan panduan integrasi API tersimpan di direktori [docs/](file:///root/Melissa/kliniku/backend/docs/):
 
-- 📘 [Dokumentasi Lengkap API KLINIKU](file:///root/Melissa/kliniku/docs/API_DOCUMENTATION.md) — Spesifikasi seluruh endpoint API, parameter request, contoh response, struktur tabel, dan panduan cURL.
-- 📗 [Dokumentasi API FlowKirim](file:///root/Melissa/kliniku/docs/Dokumentasi%20API%20FlowKirim.md) — Panduan integrasi FlowKirim Verify API dan WhatsApp Tap-to-Verify.
+- 📘 [Dokumentasi Lengkap API KLINIKU](file:///root/Melissa/kliniku/backend/docs/API_DOCUMENTATION.md) — Spesifikasi seluruh endpoint API, parameter request, contoh response, dan alur integrasi.
+- 🔐 [Dokumentasi Keamanan](file:///root/Melissa/kliniku/backend/docs/security/README.md) — Password hashing, Google reCAPTCHA v2, Email OTP, SQL Injection prevention, dan Rate Limiting.
 
 ## Menjalankan Lingkungan Pengembangan
 

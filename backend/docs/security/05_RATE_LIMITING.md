@@ -57,14 +57,15 @@ Ketika rate limiting aktif, server secara otomatis menyertakan header standar RF
 
 ## 3. Rincian Batas Kuota Rate Limiting di KLINIKU
 
-KLINIKU membagi rate limiting ke dalam 4 tingkatan spesifik:
+KLINIKU membagi rate limiting ke dalam 5 tingkatan spesifik:
 
 | Nama Limiter | Batas Kuota | Periode | Kunci Identifikasi (*Signature Key*) | Target Rute API | Tujuan Keamanan |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`login`** | **5 kali** | 1 Menit (60s) | `NIK + IP Address` | `POST /api/v1/login`<br/>`POST /api/login` | Mencegah tebakan kata sandi & serangan *credential stuffing*. |
-| **`otp`** | **5 kali** | 1 Menit (60s) | `otp_verify + IP Address` | `POST /api/v1/verify-otp`<br/>`POST /api/verify-otp` | Mencegah penebakan kode 6-digit OTP secara berulang. |
-| **`otp_resend`**| **3 kali** | 1 Menit (60s) | `otp_resend + IP Address` | `POST /api/v1/resend-otp`<br/>`POST /api/resend-otp` | Mencegah eksploitasi pengiriman email massal (*email bomb*). |
-| **`api`** | **60 kali** | 1 Menit (60s) | `User ID` atau `IP Address` | Seluruh rute di bawah `/api/v1/*` | Melindungi server dari spamming bot dan DoS. |
+| **`login`** | **5 kali** | 1 Menit (60s) | `NIK/Email + IP Address` | `POST /api/v1/login`<br/>`POST /api/login` | Mencegah tebakan kata sandi & serangan *credential stuffing*. |
+| **`forgot_password`** | **5 kali** | 1 Menit (60s) | `NIK/Email/Session + IP` | `POST /api/v1/forgot-password`<br/>`POST /api/v1/reset-password` | Mencegah spam permintaan OTP reset sandi & brute force `reset_token`. |
+| **`otp`** | **5 kali** | 1 Menit (60s) | `otp_verify + IP Address` | `POST /api/v1/verify-otp`<br/>`POST /api/v1/forgot-password/verify-otp` | Mencegah penebakan kode 6-digit OTP secara berulang. |
+| **`otp_resend`**| **3 kali** | 1 Menit (60s) | `otp_resend + IP Address` | `POST /api/v1/resend-otp`<br/>`POST /api/v1/forgot-password/resend-otp` | Mencegah eksploitasi pengiriman email massal (*email bomb*). |
+| **`api`** | **60 kali** | 1 Menit (60s) | `User ID` atau `IP Address` | Seluruh rute di bawah `/api/v1/*` & `/api/*` | Melindungi server dari spamming bot dan DoS. |
 
 ---
 

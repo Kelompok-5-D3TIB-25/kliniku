@@ -6052,7 +6052,7 @@ class StafSeeder extends Seeder
 ```
 
 #### 5) PasienSeeder (`backend/database/seeders/PasienSeeder.php`)
-> File `backend/database/seeders/PasienSeeder.php` asli berisi 100 data pasien statis (`USR-PAS-0001` s/d `USR-PAS-0100`, total 2.434 baris). Di bawah ini adalah struktur inti beserta akun pasien uji utama (`USR-PAS-0001`):
+> File `backend/database/seeders/PasienSeeder.php` asli berisi 101 data pasien statis (`USR-PAS-0001` s/d `USR-PAS-0101`, termasuk akun pasien uji `USR-PAS-0001` dan `USR-PAS-0101` Jake Sim). Di bawah ini adalah struktur inti beserta akun pasien uji utama (`USR-PAS-0001`):
 
 ```php
 <?php
@@ -6169,14 +6169,15 @@ Server API Laravel kini aktif di `http://localhost:8080/api/v1` dan `http://loca
 Seluruh pengujian otomatis berada di `backend/tests/Feature/`:
 1. `PatientRegistrationTest.php` — Pengujian `/polis`, `/check-nik`, validasi NIK/email, registrasi & NORM.
 2. `AuthLoginTest.php` — Pengujian login pasien via NIK, login dokter/admin via email, penolakan role mismatch, OTP valid/salah/expired, resend, `GET /me`, `PUT /me`, `PUT /me/password`, `POST /logout`.
-3. `SecurityFeaturesTest.php` — Verifikasi hashing bcrypt, `$hidden` password, reCAPTCHA, single-use OTP & lock 5x gagal, SQL Injection prevention, dan Rate Limiting (`throttle:login`, `throttle:otp_resend`).
-4. `BookingTest.php` — Pengujian daftar dokter, cek kuota, batas H-7, booking online + email konfirmasi, cegah duplikasi, dan reschedule (`ubah-jadwal` QR code tetap).
-5. `QueueTrackerTest.php` — Pengujian `/display/tv`, live tracking, jadwal saya, dan antrean poli hari ini.
-6. `LoketTest.php` — Pengujian RBAC loket, scan QR check-in, walk-in, panggil/recall/skip/layani/selesai, dan pencarian pasien via NIK/keyword.
-7. `DokterPoliAndRekamMedisTest.php` — Pengujian antrean dokter, tombol `layani` dokter, enkripsi AES-256 langsung pada raw DB (termasuk `catatan_dokter`), serta riwayat medis pasien.
-8. `AdminJadwalAndLaporanTest.php` — Pengujian CRUD jadwal dokter, status `cuti` + `keterangan_cuti`, `POST /admin/dokter`, laporan kunjungan (`user_nik`, `usia`, `jenis_kelamin`), dan export CSV.
+3. `PasswordResetTest.php` — Pengujian alur lupa kata sandi (`/forgot-password`, `/forgot-password/resend-otp`, `/forgot-password/verify-otp`, `/reset-password`), email OTP SMTP (`ResetPasswordOtpMail`), lockout 5x gagal, serta single-use OTP & `reset_token`.
+4. `SecurityFeaturesTest.php` — Verifikasi hashing bcrypt, `$hidden` password, reCAPTCHA, single-use OTP & lock 5x gagal, SQL Injection prevention, dan Rate Limiting (`throttle:login`, `throttle:otp_resend`).
+5. `BookingTest.php` — Pengujian daftar dokter, cek kuota, batas H+1 s/d H+7, booking online + email konfirmasi, cegah duplikasi, dan reschedule (`ubah-jadwal` QR code tetap).
+6. `QueueTrackerTest.php` — Pengujian `/display/tv`, live tracking, jadwal saya, dan antrean poli hari ini.
+7. `LoketTest.php` — Pengujian RBAC loket, scan QR check-in, walk-in, panggil/recall/skip/layani/selesai, dan pencarian pasien via NIK/keyword.
+8. `DokterPoliAndRekamMedisTest.php` — Pengujian antrean dokter, tombol `layani` dokter, enkripsi AES-256 langsung pada raw DB (termasuk `catatan_dokter`), serta riwayat medis pasien.
+9. `AdminJadwalAndLaporanTest.php` — Pengujian CRUD jadwal dokter, status `cuti` + `keterangan_cuti`, `POST /admin/dokter`, laporan kunjungan (`user_nik`, `usia`, `jenis_kelamin`), dan export CSV.
 
-Jalankan seluruh 64 test cases (686 assertions):
+Jalankan seluruh 73 test cases (751 assertions):
 ```bash
 docker compose exec app php artisan test
 ```
@@ -6194,7 +6195,7 @@ cd ..
 npm create vue@latest frontend
 cd frontend
 npm install
-npm install axios tailwindcss @tailwindcss/vite
+npm install axios tailwindcss @tailwindcss/vite qrcode html5-qrcode
 ```
 
 ### 8.2 Konfigurasi & Kode Inti Frontend (`frontend/`)
@@ -6215,6 +6216,8 @@ npm install axios tailwindcss @tailwindcss/vite
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "axios": "^1.21.1",
+    "html5-qrcode": "^2.3.9",
+    "qrcode": "^1.5.4",
     "tailwindcss": "^4.3.5",
     "vue": "^3.5.42",
     "vue-router": "^5.5.1"

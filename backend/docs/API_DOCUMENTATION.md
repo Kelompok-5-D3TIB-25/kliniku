@@ -110,7 +110,7 @@ Middleware `CheckRole` (`role:...`) menegakkan pembatasan akses untuk 3 peran ut
 | **US-01** | Ganti Kata Sandi Pengguna Login | `PUT` | `/me/password`, `/auth/me/password` | `jwt.auth` |
 | **US-01** | Logout Sesi JWT | `POST` | `/logout`, `/auth/logout` | `jwt.auth` |
 | **US-03** | Daftar Dokter & Jadwal Praktik | `GET` | `/booking/dokter` | Publik |
-| **US-03** | Cek Kuota Dokter (H-7 s/d Hari H) | `POST` | `/booking/cek-kuota` | Publik |
+| **US-03** | Cek Kuota Dokter (H+1 s/d H+7) | `POST` | `/booking/cek-kuota` | Publik |
 | **US-03** | Buat Pemesanan Antrean Online | `POST` | `/booking` | `jwt.auth`, `role:pasien` |
 | **US-03** | Detail E-Tiket & QR Code | `GET` | `/booking/{id}/tiket` | `jwt.auth` |
 | **US-03** | Ubah Jadwal Booking (Reschedule, QR Tetap) | `PUT` | `/booking/{id}/ubah-jadwal` | `jwt.auth`, `role:pasien` |
@@ -546,7 +546,7 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
 }
 ```
 
-#### 3.2.2 Cek Kuota Dokter H-7 s/d Hari H
+#### 3.2.2 Cek Kuota Dokter H+1 s/d H+7
 - **Endpoint**: `POST /api/v1/booking/cek-kuota` *(alias: `/api/booking/cek-kuota`)*
 - **Payload Request**: `{ "dokter_user_id": "USR-DOC-001", "tanggal": "2026-11-30" }`
 - **Response Berhasil (`200 OK`)**:
@@ -1212,7 +1212,7 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
 3. **Email OTP 6-Digit (2FA SMTP)**: Single-use, berlaku 5 menit, terkunci otomatis setelah 5 percobaan gagal. Mengirimkan email via `smtp.gmail.com:587 TLS`.
 4. **Enkripsi Simetris AES-256 (Mandat UU PDP No. 27/2022)**: Seluruh field klinis sensitif pada tabel `rekam_medis` (`keluhan`, `diagnosa`, `tanda_vital`, `tindakan`, `resep_obat`, `catatan_dokter`) dienkripsi dengan cipher **AES-256-CBC** pada lapisan model Eloquent (`encrypted` cast) menggunakan `APP_KEY`.
 5. **SQL Injection Prevention**: Seluruh query database menggunakan parameterized prepared statements via PDO / Eloquent ORM.
-6. **Rate Limiting**: `/login` (5/menit), `/verify-otp` (10/menit), `/resend-otp` (3/menit), API umum (60/menit).
+6. **Rate Limiting**: `/login` (5/menit), `/forgot-password` & `/reset-password` (5/menit), `/verify-otp` & `/forgot-password/verify-otp` (5/menit), `/resend-otp` & `/forgot-password/resend-otp` (3/menit), API umum (60/menit).
 
 ---
 
@@ -1234,17 +1234,18 @@ Fitur pemulihan akun menggunakan kombinasi **16 digit NIK + Email terdaftar + Go
 ## 6. Pengujian Otomatis & Verifikasi Sistem (PHPUnit)
 
 ```bash
-docker exec kliniku php artisan test
+docker compose exec app php artisan test
 ```
 
-Seluruh 9 suite pengujian otomatis (60 test cases, 669 assertions) terverifikasi **100% PASS**:
+Seluruh 10 suite pengujian otomatis (**73 test cases, 751 assertions**) terverifikasi **100% PASS**:
 - `Tests\Unit\ExampleTest` (1 test)
 - `Tests\Feature\AdminJadwalAndLaporanTest` (6 tests)
-- `Tests\Feature\AuthLoginTest` (15 tests)
+- `Tests\Feature\AuthLoginTest` (19 tests)
 - `Tests\Feature\BookingTest` (6 tests)
 - `Tests\Feature\DokterPoliAndRekamMedisTest` (2 tests — memverifikasi enkripsi AES-256 langsung pada raw DB termasuk `catatan_dokter`)
 - `Tests\Feature\ExampleTest` (1 test)
 - `Tests\Feature\LoketTest` (6 tests)
+- `Tests\Feature\PasswordResetTest` (9 tests — OTP reset sandi via SMTP, lockout 5x gagal, single-use OTP & `reset_token`)
 - `Tests\Feature\PatientRegistrationTest` (6 tests)
 - `Tests\Feature\QueueTrackerTest` (4 tests)
 - `Tests\Feature\SecurityFeaturesTest` (13 tests)
