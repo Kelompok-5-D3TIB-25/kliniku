@@ -121,17 +121,13 @@ const fetchAdminProfile = async () => {
   }
 }
 
-// Muat daftar antrean loket hari ini + jumlah dokter praktik + ringkasan laporan hari ini
+// Muat daftar antrean loket hari ini + jumlah dokter praktik
 const fetchDashboardData = async () => {
   isLoadingQueue.value = true
   try {
-    const todayStr = getTodayDateStr()
     const [queueRes, dokterRes] = await Promise.all([
       api.get('/loket/antrean-hari-ini'),
       api.get('/booking/dokter').catch(() => null),
-      api.get('/admin/laporan-kunjungan', {
-        params: { tanggal_mulai: todayStr, tanggal_selesai: todayStr },
-      }).catch(() => null),
     ])
 
     const rawAntreans = Array.isArray(queueRes.data?.data?.antrean)
@@ -673,7 +669,7 @@ const confirmLogout = async () => {
     localStorage.removeItem('token')
     localStorage.removeItem('role')
     localStorage.removeItem('kliniku_active_user')
-    router.push('/login')
+    router.push('/login/admin-dokter')
   }
 }
 
@@ -1100,7 +1096,7 @@ onUnmounted(() => {
               <div>
                 <h3 class="text-[17px] font-black text-[#1F1A1D] m-0 tracking-tight">Verifikasi Kehadiran</h3>
                 <p class="text-[12px] text-[#7E7379] m-0 mt-0.5">
-                  Pindai QR code e-tiket pasien atau masukkan kode antrean secara manual untuk menandai data pasien di dashboard menjadi <strong class="text-[#6D314F]">Selesai</strong>.
+                  Pindai QR code e-tiket pasien atau masukkan kode antrean secara manual untuk memverifikasi kehadiran pasien dan memasukkannya ke antrean aktif (<strong class="text-[#6D314F]">Menunggu</strong>).
                 </p>
               </div>
             </div>
@@ -1241,7 +1237,7 @@ onUnmounted(() => {
                 </div>
               </div>
 
-              <!-- Tombol Verifikasi & Tandai Selesai -->
+              <!-- Tombol Verifikasi Kehadiran -->
               <button
                 type="button"
                 @click="verifikasiKehadiran()"
@@ -1251,7 +1247,7 @@ onUnmounted(() => {
                   <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                   <polyline points="9 12 11 14 15 10" />
                 </svg>
-                <span>Verifikasi Kehadiran &amp; Tandai Selesai</span>
+                <span>Verifikasi Kehadiran (Check-in)</span>
               </button>
             </div>
           </div>
@@ -1272,13 +1268,13 @@ onUnmounted(() => {
                   Kehadiran Terverifikasi: {{ verifiedAttendancePatient.nama }} ({{ verifiedAttendancePatient.noTiket }})
                 </p>
                 <p class="text-[11.5px] text-emerald-700 m-0 mt-0.5">
-                  Tujuan: {{ verifiedAttendancePatient.poli }} • {{ verifiedAttendancePatient.dokter }} — <strong class="text-emerald-800">Status antrean di dashboard ditandai Selesai</strong> pada {{ verifiedAttendancePatient.waktu }}.
+                  Tujuan: {{ verifiedAttendancePatient.poli }} • {{ verifiedAttendancePatient.dokter }} — <strong class="text-emerald-800">Status antrean terverifikasi hadir (Menunggu panggilan loket)</strong> pada {{ verifiedAttendancePatient.waktu }}.
                 </p>
               </div>
             </div>
 
             <span class="inline-flex items-center gap-1 bg-emerald-600 text-white font-bold text-[11px] px-3 py-1 rounded-full shadow-2xs shrink-0 self-start sm:self-auto">
-              ✓ Status: Selesai
+              ✓ Terverifikasi Hadir
             </span>
           </div>
         </section>

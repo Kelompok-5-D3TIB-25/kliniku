@@ -251,7 +251,7 @@ const verifyOtp = async () => {
     const resData = response.data?.data || response.data || {}
     const token = resData?.authorization?.token || resData?.token
     const user = resData?.user
-    const role = user?.user_role || user?.role
+    const role = user?.user_role || user?.role || resData?.role || response.data?.role
 
     if (token) {
       localStorage.setItem('token', token)

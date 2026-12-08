@@ -122,17 +122,11 @@ const maskEmailAddress = (rawEmail) => {
   return `${visible}********@${domain}`
 }
 
-const isBackendUnavailable = (err) => {
-  if (!err?.response) return true
-  return [404, 405, 501].includes(err.response.status)
-}
-
 const saveSessionAndProceed = ({
   resetSessionId,
   maskedEmail,
   expiresIn = 300,
   previewOtp = '',
-  isUiPreview = false,
 }) => {
   try {
     sessionStorage.setItem(
@@ -143,7 +137,6 @@ const saveSessionAndProceed = ({
         expires_in: expiresIn,
         preview_otp: previewOtp,
         reset_token: '',
-        is_ui_preview: isUiPreview,
       })
     )
   } catch (e) {
@@ -197,20 +190,8 @@ const handleSubmit = async () => {
       maskedEmail: resData.masked_email || maskEmailAddress(trimmedEmail),
       expiresIn: resData.expires_in || 300,
       previewOtp: resData.preview_otp || '',
-      isUiPreview: Boolean(resData.is_simulation),
     })
   } catch (err) {
-    if (isBackendUnavailable(err)) {
-      saveSessionAndProceed({
-        resetSessionId: `ui-preview-${Date.now()}`,
-        maskedEmail: maskEmailAddress(trimmedEmail),
-        expiresIn: 300,
-        previewOtp: '123456',
-        isUiPreview: true,
-      })
-      return
-    }
-
     errorMessage.value = extractApiError(
       err,
       'Gagal memproses permintaan lupa kata sandi. Periksa NIK dan email Anda.'

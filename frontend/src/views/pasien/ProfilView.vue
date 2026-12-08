@@ -765,7 +765,7 @@ const handleCallClinic = () => {
                 <label class="block text-[11.5px] font-bold text-[#55464D] mb-1">Tanggal Lahir</label>
                 <input
                   v-model="editForm.tanggalLahir"
-                  type="text"
+                  type="date"
                   required
                   class="w-full p-2.5 rounded-[10px] border border-[#E5D7DF] bg-[#FFF7FA] text-[#1F1A1D] font-medium outline-none focus:border-[#6D314F]"
                 />

@@ -278,36 +278,6 @@ const handleFullscreenChange = () => {
   isFullscreen.value = !!document.fullscreenElement
 }
 
-// Daftar antrean aktif per poli dari API /display/tv untuk bar pilih cepat TV
-const quickTestCalls = computed(() => {
-  return displayPolis.value
-    .filter((p) => p.nomor_dipanggil && p.nomor_dipanggil !== '-')
-    .map((p) => {
-      const loketName = formatLoketName(p.nama_loket)
-      const panggilanKe = Number(p.panggilan_ke || 1)
-      return {
-        antreanId: p.antrean_id,
-        noTiket: p.nomor_dipanggil,
-        poli: p.poli_nama || 'Poliklinik',
-        loket: loketName,
-        lokasi:
-          p.lokasi ||
-          `${loketName.toUpperCase()} • ${String(p.poli_nama || 'RUANG TUNGGU').toUpperCase()}`,
-        panggilanKe,
-        isRecall: Boolean(p.is_panggil_ulang ?? panggilanKe > 1),
-        teksTts: p.teks_tts || '',
-      }
-    })
-})
-
-const testCall = (item) => {
-  currentQueue.value = {
-    ...item,
-    timestamp: Date.now()
-  }
-  speakAnnouncement(currentQueue.value)
-}
-
 // Teks pengumuman yang ditampilkan pada bar suara
 const announcementText = computed(() => {
   if (!currentQueue.value.noTiket || currentQueue.value.noTiket === '-') {
@@ -406,7 +376,7 @@ onUnmounted(() => {
         <!-- GIANT TICKET NUMBER -->
         <div class="my-2 sm:my-4 transition-transform duration-300 hover:scale-[1.02]">
           <span class="text-6xl sm:text-7xl md:text-8xl lg:text-9xl font-black font-sans tracking-tight text-white drop-shadow-sm select-all">
-            {{ currentQueue.noTiket || 'A-023' }}
+            {{ currentQueue.noTiket || '-' }}
           </span>
         </div>
 
@@ -512,34 +482,17 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- QUICK SIMULATION & NAVIGATION BAR DI BAWAH TV -->
-    <div class="w-full max-w-4xl mt-5 sm:mt-6 bg-[#160E13] border border-[#2B1B26] rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-      <div class="flex items-center gap-2 text-gray-400">
-        <span class="font-medium text-gray-300">Tes Cepat Panggilan TV:</span>
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <button
-            v-for="test in quickTestCalls"
-            :key="test.noTiket"
-            @click="testCall(test)"
-            class="px-2.5 py-1 rounded-md font-mono font-bold transition-colors"
-            :class="currentQueue.noTiket === test.noTiket ? 'bg-[#6E2A47] text-white border border-[#8C385C]' : 'bg-[#21151D] hover:bg-[#2F1C29] text-gray-300 border border-[#372130]'"
-          >
-            {{ test.noTiket }}
-          </button>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <router-link
-          to="/admin"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2A1B24] hover:bg-[#3D2534] text-[#E288A3] hover:text-white font-medium transition-colors border border-[#3E2535]"
-        >
-          <span>Buka Portal Admin</span>
-          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M5 12h14M12 5l7 7-7 7"/>
-          </svg>
-        </router-link>
-      </div>
+    <!-- FOOTER NAVIGASI PORTAL ADMIN -->
+    <div class="w-full max-w-4xl mt-5 sm:mt-6 flex items-center justify-end text-xs">
+      <router-link
+        to="/admin"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2A1B24] hover:bg-[#3D2534] text-[#E288A3] hover:text-white font-medium transition-colors border border-[#3E2535]"
+      >
+        <span>Buka Portal Admin</span>
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M5 12h14M12 5l7 7-7 7"/>
+        </svg>
+      </router-link>
     </div>
 
   </div>
