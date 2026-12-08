@@ -160,8 +160,8 @@ class LoketController extends Controller
 
         try {
             $antrean = DB::transaction(function () use ($request, $today) {
-                // 1. Cek kuota dokter hari ini
-                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($request->dokter_user_id, $today);
+                // 1. Cek kuota dokter hari ini (dengan row lock agar tidak oversell)
+                $quotaStatus = $this->quotaEngine->getDoctorQuotaStatus($request->dokter_user_id, $today, true);
                 if (!$quotaStatus['available']) {
                     throw new \DomainException($quotaStatus['message']);
                 }
@@ -237,7 +237,7 @@ class LoketController extends Controller
                     'antrean_waktu_checkin' => Carbon::now(),
                     'antrean_catatan' => $request->keluhan,
                 ]);
-            });
+            }, 3);
 
             $antrean->load(['pasien.user', 'poli', 'dokter.user', 'jadwal']);
 

@@ -211,6 +211,54 @@ class BookingTest extends TestCase
         Antrean::where('antrean_id', $first->json('data.antrean_id'))->delete();
     }
 
+    public function test_booking_is_rejected_when_doctor_quota_is_exhausted(): void
+    {
+        Mail::fake();
+
+        $date = $this->getNextPracticeDate('USR-DOC-001');
+        $jadwal = Jadwal::where('jadwal_dokter_user_id', 'USR-DOC-001')
+            ->where('jadwal_hari', Carbon::parse($date)->dayOfWeekIso)
+            ->firstOrFail();
+
+        $originalQuota = $jadwal->jadwal_kuota;
+        $jadwal->update(['jadwal_kuota' => 1]);
+
+        // Clean slate: no active antrean for these patients or this doctor on $date
+        Antrean::whereIn('antrean_pasien_user_id', ['USR-PAS-0001', 'USR-PAS-0002'])
+            ->where('antrean_tanggal', $date)
+            ->delete();
+        Antrean::where('antrean_dokter_user_id', 'USR-DOC-001')
+            ->where('antrean_tanggal', $date)
+            ->delete();
+
+        try {
+            // First patient consumes the only remaining slot
+            $first = $this->withHeader('Authorization', 'Bearer ' . $this->getPatientToken('USR-PAS-0002'))
+                ->postJson('/api/v1/booking', [
+                    'dokter_user_id' => 'USR-DOC-001',
+                    'tanggal' => $date,
+                    'keluhan' => 'Kontrol rutin',
+                ]);
+            $first->assertStatus(201);
+
+            // Second patient must be rejected: quota is full
+            $second = $this->withHeader('Authorization', 'Bearer ' . $this->getPatientToken('USR-PAS-0001'))
+                ->postJson('/api/v1/booking', [
+                    'dokter_user_id' => 'USR-DOC-001',
+                    'tanggal' => $date,
+                    'keluhan' => 'Konsultasi kedua',
+                ]);
+
+            $second->assertStatus(422);
+            $this->assertStringContainsString('telah penuh', $second->json('message'));
+        } finally {
+            $jadwal->update(['jadwal_kuota' => $originalQuota]);
+            Antrean::where('antrean_dokter_user_id', 'USR-DOC-001')
+                ->where('antrean_tanggal', $date)
+                ->delete();
+        }
+    }
+
     public function test_patient_can_reschedule_booking_without_changing_qr_code(): void
     {
         Mail::fake();
