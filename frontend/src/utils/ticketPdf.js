@@ -1,3 +1,5 @@
+import QRCode from 'qrcode'
+
 export const drawRoundedRect = (ctx, x, y, width, height, radius) => {
   const r = Math.min(radius, width / 2, height / 2)
   ctx.beginPath()
@@ -26,11 +28,8 @@ export const wrapCanvasLines = (ctx, text, maxWidth) => {
   return lines.length ? lines : ['-']
 }
 
-// Menggambar pola QR visual deterministik berdasarkan kode registrasi pada canvas
-const drawTicketQrPattern = (ctx, x, y, size, seedText) => {
-  const modules = 21
-  const cell = size / modules
-
+// Menggambar QR Code standar ISO/IEC 18004 yang dapat dipindai kamera menggunakan library qrcode
+const drawRealQrCode = async (ctx, x, y, size, qrText) => {
   ctx.fillStyle = '#FFFFFF'
   drawRoundedRect(ctx, x - 12, y - 12, size + 24, size + 24, 16)
   ctx.fill()
@@ -38,51 +37,20 @@ const drawTicketQrPattern = (ctx, x, y, size, seedText) => {
   ctx.strokeStyle = '#E8D5DF'
   ctx.stroke()
 
-  const drawFinder = (col, row) => {
-    const fx = x + col * cell
-    const fy = y + row * cell
-    ctx.fillStyle = '#1F1A1D'
-    ctx.fillRect(fx, fy, cell * 7, cell * 7)
-    ctx.fillStyle = '#FFFFFF'
-    ctx.fillRect(fx + cell, fy + cell, cell * 5, cell * 5)
-    ctx.fillStyle = '#1F1A1D'
-    ctx.fillRect(fx + cell * 2, fy + cell * 2, cell * 3, cell * 3)
-  }
+  const text = String(qrText || '').trim()
+  if (!text || text === '-') return
 
-  drawFinder(0, 0)
-  drawFinder(modules - 7, 0)
-  drawFinder(0, modules - 7)
-
-  let hash = 2166136261
-  const str = String(seedText || 'KLINIKU')
-  for (let i = 0; i < str.length; i++) {
-    hash ^= str.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
-
-  ctx.fillStyle = '#1F1A1D'
-  for (let r = 0; r < modules; r++) {
-    for (let c = 0; c < modules; c++) {
-      const inTopLeft = r < 8 && c < 8
-      const inTopRight = r < 8 && c >= modules - 8
-      const inBottomLeft = r >= modules - 8 && c < 8
-      if (inTopLeft || inTopRight || inBottomLeft) continue
-
-      // Timing pattern
-      if (r === 6 || c === 6) {
-        if ((r + c) % 2 === 0) {
-          ctx.fillRect(x + c * cell, y + r * cell, Math.ceil(cell), Math.ceil(cell))
-        }
-        continue
-      }
-
-      hash ^= (r * 31 + c * 17)
-      hash = Math.imul(hash, 16777619)
-      if ((hash >>> 0) % 10 < 5) {
-        ctx.fillRect(x + c * cell, y + r * cell, Math.ceil(cell), Math.ceil(cell))
-      }
-    }
-  }
+  const qrCanvas = document.createElement('canvas')
+  await QRCode.toCanvas(qrCanvas, text, {
+    width: size * 2,
+    margin: 1,
+    errorCorrectionLevel: 'M',
+    color: {
+      dark: '#1F1A1D',
+      light: '#FFFFFF',
+    },
+  })
+  ctx.drawImage(qrCanvas, x, y, size, size)
 }
 
 export const base64ToUint8Array = (base64) => {
@@ -195,7 +163,7 @@ export const buildSinglePageJpegPdfBlob = (jpegBytes, imgWidthPx, imgHeightPx) =
  * Membuat dan langsung mengunduh file E-Tiket KLINIKU dalam format PDF (.pdf)
  * 1 halaman yang rapi tanpa elemen navigasi/halaman web.
  */
-export const downloadTicketPdf = ({
+export const downloadTicketPdf = async ({
   nomorAntrean = '-',
   kodeRegistrasi = '-',
   namaPasien = 'Pasien',
@@ -317,9 +285,9 @@ export const downloadTicketPdf = ({
   ctx.font = '900 34px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
   ctx.fillText(String(nomorAntrean || '-'), width / 2, qrSectionY + 90)
 
-  // QR Code visual
+  // QR Code scannable
   const qrSize = 148
-  drawTicketQrPattern(ctx, width / 2 - qrSize / 2, qrSectionY + 132, qrSize, kodeRegistrasi || nomorAntrean)
+  await drawRealQrCode(ctx, width / 2 - qrSize / 2, qrSectionY + 132, qrSize, kodeRegistrasi || nomorAntrean)
 
   ctx.fillStyle = '#4A3B42'
   ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, monospace'

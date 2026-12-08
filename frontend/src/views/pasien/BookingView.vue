@@ -5,6 +5,7 @@ import api, { pasienApi } from '@/services/api'
 import { downloadTicketPdf } from '@/utils/ticketPdf'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
+import QrCodeDisplay from '@/components/QrCodeDisplay.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -486,8 +487,8 @@ const handleBuatJanjiUlang = () => {
 }
 
 // Download E-Tiket sebagai file PDF 1 halaman yang rapi
-const handleDownloadTicket = () => {
-  downloadTicketPdf({
+const handleDownloadTicket = async () => {
+  await downloadTicketPdf({
     nomorAntrean: bookingResult.value?.nomorAntrean || '-',
     kodeRegistrasi: bookingResult.value?.kodeRegistrasi || '-',
     namaPasien: bookingResult.value?.pasienNama || activeUser.value?.namaLengkap || 'Pasien',
@@ -950,73 +951,9 @@ const handleDownloadTicket = () => {
               <span>{{ bookingResult.nomorAntrean }}</span>
             </div>
 
-            <!-- Gambar QR Code Bersih Menggunakan Inline SVG -->
+            <!-- Gambar QR Code Scannable -->
             <div class="flex justify-center my-1">
-              <svg class="w-32 h-32" viewBox="0 0 100 100" fill="none">
-                <!-- Latar Putih QR -->
-                <rect width="100" height="100" fill="#FFFFFF" rx="8" />
-                <!-- Sudut Kiri Atas -->
-                <rect x="10" y="10" width="24" height="24" rx="3" fill="#1F1A1D" />
-                <rect x="14" y="14" width="16" height="16" fill="#FFFFFF" />
-                <rect x="18" y="18" width="8" height="8" fill="#1F1A1D" />
-
-                <!-- Sudut Kanan Atas -->
-                <rect x="66" y="10" width="24" height="24" rx="3" fill="#1F1A1D" />
-                <rect x="70" y="14" width="16" height="16" fill="#FFFFFF" />
-                <rect x="74" y="18" width="8" height="8" fill="#1F1A1D" />
-
-                <!-- Sudut Kiri Bawah -->
-                <rect x="10" y="66" width="24" height="24" rx="3" fill="#1F1A1D" />
-                <rect x="14" y="70" width="16" height="16" fill="#FFFFFF" />
-                <rect x="18" y="74" width="8" height="8" fill="#1F1A1D" />
-
-                <!-- Modul Data QR Pattern -->
-                <rect x="38" y="10" width="5" height="5" fill="#1F1A1D" />
-                <rect x="47" y="10" width="5" height="5" fill="#1F1A1D" />
-                <rect x="56" y="10" width="5" height="5" fill="#1F1A1D" />
-
-                <rect x="38" y="19" width="5" height="5" fill="#1F1A1D" />
-                <rect x="56" y="19" width="5" height="5" fill="#1F1A1D" />
-
-                <rect x="38" y="29" width="5" height="5" fill="#1F1A1D" />
-                <rect x="47" y="29" width="5" height="5" fill="#1F1A1D" />
-                <rect x="56" y="29" width="5" height="5" fill="#1F1A1D" />
-
-                <rect x="10" y="38" width="5" height="5" fill="#1F1A1D" />
-                <rect x="19" y="38" width="5" height="5" fill="#1F1A1D" />
-                <rect x="29" y="38" width="5" height="5" fill="#1F1A1D" />
-                <rect x="38" y="38" width="5" height="5" fill="#1F1A1D" />
-                <rect x="47" y="38" width="5" height="5" fill="#1F1A1D" />
-                <rect x="56" y="38" width="5" height="5" fill="#1F1A1D" />
-                <rect x="66" y="38" width="5" height="5" fill="#1F1A1D" />
-                <rect x="85" y="38" width="5" height="5" fill="#1F1A1D" />
-
-                <rect x="10" y="47" width="5" height="5" fill="#1F1A1D" />
-                <rect x="29" y="47" width="5" height="5" fill="#1F1A1D" />
-                <rect x="47" y="47" width="5" height="5" fill="#1F1A1D" />
-                <rect x="75" y="47" width="5" height="5" fill="#1F1A1D" />
-
-                <rect x="19" y="56" width="5" height="5" fill="#1F1A1D" />
-                <rect x="38" y="56" width="5" height="5" fill="#1F1A1D" />
-                <rect x="47" y="56" width="5" height="5" fill="#1F1A1D" />
-                <rect x="56" y="56" width="5" height="5" fill="#1F1A1D" />
-                <rect x="66" y="56" width="5" height="5" fill="#1F1A1D" />
-                <rect x="85" y="56" width="5" height="5" fill="#1F1A1D" />
-
-                <rect x="38" y="66" width="5" height="5" fill="#1F1A1D" />
-                <rect x="47" y="66" width="5" height="5" fill="#1F1A1D" />
-                <rect x="66" y="66" width="5" height="5" fill="#1F1A1D" />
-                <rect x="75" y="66" width="5" height="5" fill="#1F1A1D" />
-
-                <rect x="38" y="75" width="5" height="5" fill="#1F1A1D" />
-                <rect x="56" y="75" width="5" height="5" fill="#1F1A1D" />
-                <rect x="85" y="75" width="5" height="5" fill="#1F1A1D" />
-
-                <rect x="38" y="85" width="5" height="5" fill="#1F1A1D" />
-                <rect x="47" y="85" width="5" height="5" fill="#1F1A1D" />
-                <rect x="66" y="85" width="5" height="5" fill="#1F1A1D" />
-                <rect x="75" y="85" width="5" height="5" fill="#1F1A1D" />
-              </svg>
+              <QrCodeDisplay :value="bookingResult.kodeRegistrasi" :size="136" />
             </div>
 
             <p class="text-[10px] text-[#8E8489] font-bold tracking-wider mt-2 m-0">SCAN KODE INI DI LOKET</p>

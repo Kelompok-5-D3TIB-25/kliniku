@@ -1,6 +1,7 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { Html5Qrcode } from 'html5-qrcode'
 import api, { loketApi } from '@/services/api'
 import AdminLogoutModal from '@/components/AdminLogoutModal.vue'
 import logoKliniku from '@/assets/logo-kliniku.png'
@@ -512,18 +513,131 @@ const verifikasiKehadiran = async (codeToVerify) => {
   }
 }
 
-// Simulasi Scan Optik QR Code menggunakan input kode aktif / antrean menunggu_checkin pertama
-const triggerAttendanceScan = () => {
-  if (attendanceCode.value.trim()) {
-    verifikasiKehadiran(attendanceCode.value)
+// State & Fungsi Scanner Kamera QR Code (html5-qrcode)
+const isCameraActive = ref(false)
+const isStartingCamera = ref(false)
+const isScanningFile = ref(false)
+const cameraError = ref('')
+const qrFileInputRef = ref(null)
+const QR_READER_ELEMENT_ID = 'kliniku-qr-reader'
+const QR_FILE_ELEMENT_ID = 'kliniku-qr-file-reader'
+let html5QrScanner = null
+let lastScannedCode = ''
+let lastScannedAt = 0
+
+const stopCameraScanner = async () => {
+  if (html5QrScanner) {
+    try {
+      if (html5QrScanner.isScanning) {
+        await html5QrScanner.stop()
+      }
+    } catch {
+      // ignore stop error when camera already closed
+    }
+    try {
+      html5QrScanner.clear()
+    } catch {
+      // ignore clear error
+    }
+    html5QrScanner = null
+  }
+  isCameraActive.value = false
+  isStartingCamera.value = false
+}
+
+const handleDecodedQrCode = async (decodedText) => {
+  const cleanCode = String(decodedText || '').trim()
+  if (!cleanCode || isScanningAttendance.value) return
+
+  const now = Date.now()
+  if (cleanCode === lastScannedCode && now - lastScannedAt < 2500) {
     return
   }
-  const pendingCheckin = queueList.value.find((q) => q.rawStatus === 'menunggu_checkin' && q.qrCode)
-  if (pendingCheckin) {
-    attendanceCode.value = pendingCheckin.qrCode
-    verifikasiKehadiran(pendingCheckin.qrCode)
-  } else {
-    attendanceError.value = 'Masukkan kode QR e-tiket pada kolom di samping untuk memverifikasi check-in.'
+  lastScannedCode = cleanCode
+  lastScannedAt = now
+
+  attendanceCode.value = cleanCode
+  await stopCameraScanner()
+  await verifikasiKehadiran(cleanCode)
+}
+
+const startCameraScanner = async () => {
+  if (isStartingCamera.value) return
+  if (isCameraActive.value) {
+    await stopCameraScanner()
+    return
+  }
+
+  cameraError.value = ''
+  attendanceError.value = ''
+  isStartingCamera.value = true
+  isCameraActive.value = true
+
+  await nextTick()
+
+  try {
+    html5QrScanner = new Html5Qrcode(QR_READER_ELEMENT_ID)
+    const config = {
+      fps: 10,
+      qrbox: { width: 210, height: 210 },
+      aspectRatio: 1.333,
+    }
+
+    try {
+      await html5QrScanner.start({ facingMode: 'environment' }, config, handleDecodedQrCode, () => {})
+    } catch {
+      // Fallback ke kamera yang tersedia (misalnya webcam laptop)
+      const cameras = await Html5Qrcode.getCameras()
+      if (!cameras || cameras.length === 0) {
+        throw new Error('Kamera tidak ditemukan pada perangkat ini.')
+      }
+      await html5QrScanner.start(cameras[0].id, config, handleDecodedQrCode, () => {})
+    }
+  } catch (err) {
+    await stopCameraScanner()
+    const rawMsg = String(err?.message || err || '')
+    if (/Permission|NotAllowed/i.test(rawMsg)) {
+      cameraError.value = 'Izin akses kamera ditolak browser. Izinkan kamera atau gunakan Scan dari Gambar / Input Manual.'
+    } else if (/NotFound|tidak ditemukan/i.test(rawMsg)) {
+      cameraError.value = 'Perangkat kamera tidak ditemukan. Gunakan Scan dari Gambar atau Input Manual.'
+    } else {
+      cameraError.value = 'Gagal membuka kamera scanner. Pastikan halaman dibuka lewat HTTPS atau localhost.'
+    }
+  } finally {
+    isStartingCamera.value = false
+  }
+}
+
+const triggerQrImageUpload = () => {
+  cameraError.value = ''
+  qrFileInputRef.value?.click()
+}
+
+const handleQrImageUpload = async (event) => {
+  const file = event.target?.files?.[0]
+  if (!file) return
+
+  cameraError.value = ''
+  attendanceError.value = ''
+  isScanningFile.value = true
+
+  let fileScanner = null
+  try {
+    fileScanner = new Html5Qrcode(QR_FILE_ELEMENT_ID)
+    const decodedText = await fileScanner.scanFile(file, false)
+    await handleDecodedQrCode(decodedText)
+  } catch {
+    cameraError.value = 'QR Code tidak terbaca pada gambar tersebut. Pastikan gambar jelas atau gunakan input manual.'
+  } finally {
+    try {
+      fileScanner?.clear()
+    } catch {
+      // ignore
+    }
+    if (event.target) {
+      event.target.value = ''
+    }
+    isScanningFile.value = false
   }
 }
 
@@ -572,6 +686,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (dashboardPollInterval) clearInterval(dashboardPollInterval)
+  stopCameraScanner()
 })
 </script>
 
@@ -993,7 +1108,7 @@ onUnmounted(() => {
 
           <!-- Grid 2 Kolom: Scanner Optik QR Code & Input Kode Antrean Manual -->
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <!-- Kolom 1: Scanner Optik QR Code -->
+            <!-- Kolom 1: Scanner Kamera QR Code (html5-qrcode) -->
             <div class="bg-[#FFF7FA] rounded-[16px] p-4 border border-[#F8E2EC] flex flex-col justify-between">
               <div>
                 <div class="flex items-center justify-between mb-1">
@@ -1001,48 +1116,88 @@ onUnmounted(() => {
                     <svg class="w-4 h-4 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                       <path d="M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3" />
                     </svg>
-                    Scanner QR Code
+                    Scanner Kamera QR Code
                   </span>
-                  
+
+                  <button
+                    v-if="isCameraActive"
+                    type="button"
+                    @click="stopCameraScanner"
+                    class="text-[11px] font-bold text-[#DC2626] bg-[#FEE2E2] hover:bg-[#FECACA] px-2.5 py-1 rounded-lg border-0 cursor-pointer transition-colors"
+                  >
+                    Matikan Kamera
+                  </button>
                 </div>
                 <p class="text-[11.5px] text-[#7E7379] m-0 mb-3">
-                  Arahkan barcode scanner fisik ke lembar cetak atau layar ponsel pasien.
+                  Pindai QR code e-tiket pasien langsung melalui kamera perangkat atau unggah gambar QR.
                 </p>
               </div>
 
-              <!-- Viewfinder Scanner -->
+              <!-- Live Camera Viewfinder (html5-qrcode) -->
+              <div v-if="isCameraActive" class="w-full">
+                <div
+                  :id="QR_READER_ELEMENT_ID"
+                  class="w-full overflow-hidden rounded-[14px] border border-[#F8D6E6] bg-black min-h-[210px]"
+                ></div>
+                <p class="text-[11px] font-bold text-[#6D314F] mt-2 mb-0 text-center flex items-center justify-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-ping"></span>
+                  <span>{{ isStartingCamera ? 'Menyiapkan kamera...' : 'Arahkan QR Code e-tiket pasien ke kotak kamera' }}</span>
+                </p>
+              </div>
+
+              <!-- Viewfinder Idle & Tombol Aksi Scanner -->
               <div
-                @click="triggerAttendanceScan"
-                class="w-full bg-[#FCEEF4] rounded-[14px] p-5 flex flex-col items-center justify-center relative cursor-pointer group border border-[#F8D6E6] hover:bg-[#FADCEB] transition-colors min-h-[170px]"
-                title="Klik area untuk simulasi pemindaian QR code"
+                v-else
+                class="w-full bg-[#FCEEF4] rounded-[14px] p-4 flex flex-col items-center justify-center relative border border-[#F8D6E6] min-h-[175px]"
               >
-                <!-- Sudut Framing QR -->
-                <div class="w-[160px] h-[110px] relative flex items-center justify-center">
+                <div class="w-[140px] h-[96px] relative flex items-center justify-center">
                   <div class="absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 border-[#6D314F]"></div>
                   <div class="absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2 border-[#6D314F]"></div>
                   <div class="absolute bottom-0 left-0 w-5 h-5 border-b-2 border-l-2 border-[#6D314F]"></div>
                   <div class="absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2 border-[#6D314F]"></div>
 
-                  <!-- Ikon QR di Tengah -->
-                  <div class="w-14 h-14 rounded-xl bg-white/80 flex items-center justify-center text-[#6D314F] shadow-xs">
-                    <svg class="w-8 h-8 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <div class="w-12 h-12 rounded-xl bg-white/85 flex items-center justify-center text-[#6D314F] shadow-xs">
+                    <svg class="w-7 h-7 text-[#6D314F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                       <rect x="3" y="3" width="7" height="7" />
                       <rect x="14" y="3" width="7" height="7" />
                       <rect x="14" y="14" width="7" height="7" />
                       <rect x="3" y="14" width="7" height="7" />
                     </svg>
                   </div>
-
-                  <!-- Garis Laser Scan Animasi -->
-                  <div class="absolute w-full h-[2px] bg-red-500 shadow-[0_0_8px_red] animate-pulse"></div>
                 </div>
 
-                <span class="text-[11px] font-bold text-[#6D314F] mt-2.5 flex items-center gap-1.5">
-                  <span class="w-1.5 h-1.5 rounded-full bg-[#E11D48] animate-ping"></span>
-                  <span v-if="isScanningAttendance">Memindai QR code pasien...</span>
-                  <span v-else>Menunggu pembacaan sensor otomatis... (Klik untuk scan)</span>
-                </span>
+                <div class="flex flex-wrap items-center justify-center gap-2 mt-3">
+                  <button
+                    type="button"
+                    @click="startCameraScanner"
+                    :disabled="isStartingCamera || isScanningAttendance"
+                    class="bg-[#6D314F] hover:bg-[#55233C] text-white text-[11.5px] font-bold px-3.5 py-2 rounded-xl border-0 cursor-pointer transition-colors disabled:opacity-60"
+                  >
+                    {{ isStartingCamera ? 'Membuka Kamera...' : 'Aktifkan Kamera Scanner' }}
+                  </button>
+                  <button
+                    type="button"
+                    @click="triggerQrImageUpload"
+                    :disabled="isScanningFile || isScanningAttendance"
+                    class="bg-white hover:bg-[#FCE3EE] text-[#6D314F] border border-[#E8C5D6] text-[11.5px] font-bold px-3 py-2 rounded-xl cursor-pointer transition-colors disabled:opacity-60"
+                  >
+                    {{ isScanningFile ? 'Membaca Gambar...' : 'Scan dari Gambar' }}
+                  </button>
+                </div>
+
+                <input
+                  ref="qrFileInputRef"
+                  type="file"
+                  accept="image/*"
+                  class="hidden"
+                  @change="handleQrImageUpload"
+                />
+                <div :id="QR_FILE_ELEMENT_ID" class="hidden"></div>
               </div>
+
+              <span v-if="cameraError" class="text-[11px] text-[#DC2626] font-semibold mt-2 block">
+                {{ cameraError }}
+              </span>
             </div>
 
             <!-- Kolom 2: Input Kode Antrean Manual -->

@@ -5,6 +5,7 @@ import api from '@/services/api'
 import { downloadTicketPdf } from '@/utils/ticketPdf'
 import PatientHeader from '@/components/PatientHeader.vue'
 import PatientBottomNav from '@/components/PatientBottomNav.vue'
+import QrCodeDisplay from '@/components/QrCodeDisplay.vue'
 
 const router = useRouter()
 
@@ -392,7 +393,7 @@ const downloadTicketCard = async () => {
 
   try {
     const ticket = selectedTicket.value
-    downloadTicketPdf({
+    await downloadTicketPdf({
       nomorAntrean: ticket.nomorAntrean || '-',
       kodeRegistrasi: ticket.kodeRegistrasi || '-',
       namaPasien: activeUser.value?.namaLengkap || 'Pasien',
@@ -1081,7 +1082,10 @@ onUnmounted(() => {
         <div class="bg-[#FBCDE4] rounded-xl p-3.5 text-center mb-4">
           <p class="text-[10px] font-extrabold text-[#1F1A1D] tracking-wider uppercase mb-1 m-0">NOMOR TIKET</p>
           <p class="text-[28px] font-extrabold text-[#6D314F] leading-none m-0">{{ selectedTicket?.nomorAntrean }}</p>
-          <p class="text-[11px] font-mono text-[#7E7379] mt-1.5 m-0">{{ selectedTicket?.kodeRegistrasi }}</p>
+          <div v-if="selectedTicket?.kodeRegistrasi && selectedTicket.kodeRegistrasi !== '-'" class="flex justify-center my-3">
+            <QrCodeDisplay :value="selectedTicket.kodeRegistrasi" :size="128" />
+          </div>
+          <p class="text-[11px] font-mono text-[#7E7379] mt-1.5 m-0 break-all">{{ selectedTicket?.kodeRegistrasi }}</p>
         </div>
 
         <div class="space-y-2.5 text-xs border-y border-gray-100 py-3 mb-4">
