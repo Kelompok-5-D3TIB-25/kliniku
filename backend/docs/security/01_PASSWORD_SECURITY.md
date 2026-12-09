@@ -1,49 +1,38 @@
 # Panduan Teknis Keamanan Kata Sandi (Password Security) — KLINIKU
 
-Dokumen ini disusun khusus bagi tim pengembang backend, arsitek sistem, dan auditor keamanan informasi untuk memahami arsitektur perlindungan kredensial kata sandi pada platform **KLINIKU**.
+> **Ringkas**: kata sandi disimpan sebagai hash bcrypt satu arah (`Hash::make`), diverifikasi dengan `Hash::check`, dan tidak pernah dikembalikan ke klien karena `user_password` ada di `$hidden`. Nomor baris mengacu pada revisi kode saat dokumen ini ditulis.
 
 ---
 
-## 1. Ringkasan Eksekutif & Latar Belakang
+## 1. Ringkasan
 
-Kata sandi pengguna merupakan benteng otentikasi awal yang paling rentan terhadap serangan siber. Berdasarkan standar keamanan industri (**OWASP Top 10: Identification and Authentication Failures** serta **NIST SP 800-63B**), penyimpanan kata sandi dilarang keras menggunakan format *plaintext* maupun enkripsi dua arah (*reversible encryption*).
-
-Sistem backend KLINIKU mengadopsi prinsip pertahanan berlapis:
-1. **One-Way Hashing**: Menggunakan fungsi *cryptographic hash function* satu arah berbasis **Bcrypt**.
-2. **Anti-Plaintext Policy**: Kata sandi di-hash sebelum transaksi database dijalankan, sehingga administrator atau siapa pun yang memiliki akses ke database tidak dapat membaca kata sandi asli.
-3. **Anti-Leakage Serialization**: Kata sandi disembunyikan secara otomatis dari serialisasi array dan respons JSON HTTP melalui atribut proteksi model Eloquent.
-4. **Timing-Attack Resistance**: Verifikasi login dilakukan menggunakan algoritma perbandingan *constant-time* untuk mencegah penyerang mengukur latensi respons.
+| Aspek | Implementasi di KLINIKU |
+| :--- | :--- |
+| Algoritma | Bcrypt (`$2y$`), cost dari `BCRYPT_ROUNDS` (12; 4 saat test) |
+| Pembuatan hash | `Hash::make()` di `RegisterController`, `LoketController`, `AdminDokterController`, `LoginController::changePassword()`, `PasswordResetController::resetPassword()` |
+| Verifikasi | `Hash::check()` di `LoginController::login()` dan `changePassword()` |
+| Anti-kebocoran | `User::$hidden = ['user_password']` + `getAuthPassword()` |
+| File utama | `backend/app/Models/User.php`, `backend/app/Http/Controllers/Api/LoginController.php`, `backend/app/Http/Controllers/Api/RegisterController.php` |
 
 ---
 
-## 2. Arsitektur & Cara Kerja Algoritma Bcrypt
+## 2. Arsitektur & Cara Kerja
 
-Bcrypt dirancang oleh Niels Provos dan David Mazières berbasis algoritma *cipher* Blowfish. Keunggulan Bcrypt terletak pada sifat *adaptive cost factor*:
+Bcrypt adalah fungsi hash satu arah dengan salt acak per kata sandi dan cost factor yang dapat diatur. Karakteristik hash yang tersimpan di kolom `user_password`:
 
-```
-Plaintext Password + Random Salt (Generated automatically) 
-               │
-               ▼
-   [ Key Derivation Function (EksBlowfish) ] <─── Work Factor / Rounds: 12
-               │
-               ▼
-    Hashed Output: $2y$12$[22_char_salt][31_char_hash]  (Panjang total: 60 Karakter)
-```
-
-### Karakteristik String Hash Bcrypt di KLINIKU:
-Contoh string yang tersimpan di kolom `user_password`:
 ```text
 $2y$12$g7sLANiTkkZw0v.qbwZbvumkIMgzx4fCyheTOARbpJ/Tzvdob0DCy
-│  │  │                     │
-│  │  │                     └── 31 Karakter Ciphertext Hashed Key
-│  │  └──────────────────────── 22 Karakter Random Salt Otomatis
-│  └─────────────────────────── Cost Factor / Work Factor = 12 (4.096 iterasi)
-└────────────────────────────── Identifier Versi Bcrypt Modern ($2y$)
+ │   │  └── salt (22 karakter) + hash (31 karakter)
+ │   └───── cost factor 12 (2^12 iterasi)
+ └───────── identifier bcrypt
 ```
 
-### Mengapa Bcrypt Sangat Aman?
-1. **Built-in Salting**: Setiap kata sandi yang di-hash menghasilkan *salt* acak 128-bit unik. Dua pasien dengan kata sandi yang persis sama ("Pasien123!") akan menghasilkan nilai hash yang **100% berbeda** di database. Hal ini membuat serangan *Precomputed Rainbow Table* menjadi mustahil.
-2. **Work Factor / Iterasi Terkendali**: KLINIKU menetapkan `rounds = 12` (2¹² = 4.096 putaran kalkulasi). Membutuhkan komputasi intensif (~250-300 ms per hash) pada CPU server, membuat serangan *offline brute force* atau *dictionary attack* menggunakan GPU ribuan kali lebih lambat dan tidak realistis bagi penyerang.
+Implikasi:
+
+1. **Satu arah** — hash tidak bisa dikembalikan menjadi kata sandi; verifikasi dilakukan dengan menghitung ulang hash dari input.
+2. **Salt unik** — dua pengguna dengan kata sandi sama tetap menghasilkan hash berbeda.
+3. **Cost factor** — memperlambat brute force; naikkan `BCRYPT_ROUNDS` sesuai kapasitas server.
+4. **`Hash::check()`** memakai `password_verify()` dengan perbandingan constant-time.
 
 ---
 
@@ -52,28 +41,25 @@ $2y$12$g7sLANiTkkZw0v.qbwZbvumkIMgzx4fCyheTOARbpJ/Tzvdob0DCy
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Pasien as Pasien / Klien
-    participant RegCtrl as RegisterController
-    participant UserMod as Model User
-    participant DB as Basis Data MySQL
-    participant LogCtrl as LoginController
+    actor Klien
+    participant Reg as RegisterController
+    participant Log as LoginController
+    participant DB as Tabel user (MySQL)
 
-    Note over Pasien,DB: FASE 1: PENDAFTARAN (Penyimpanan Hash)
-    Pasien->>RegCtrl: POST /api/v1/register (password: "Pasien123!")
-    RegCtrl->>RegCtrl: Validasi minimal 6 karakter
-    RegCtrl->>RegCtrl: Hash::make("Pasien123!") -> $2y$12$g7sLANi...
-    RegCtrl->>DB: INSERT INTO user (user_password) VALUES ('$2y$12$g7sLANi...')
-    RegCtrl-->>Pasien: HTTP 201 Created (user_password disembunyikan)
+    Note over Klien,DB: FASE 1 - PEMBUATAN HASH
+    Klien->>Reg: POST /api/register (password plaintext)
+    Reg->>Reg: Hash::make(password) menghasilkan $2y$12$...
+    Reg->>DB: INSERT user (user_password = hash)
+    Reg-->>Klien: 201 Created (tanpa user_password)
 
-    Note over Pasien,DB: FASE 2: AUTENTIKASI (Verifikasi Hash)
-    Pasien->>LogCtrl: POST /api/v1/login (nik, password: "Pasien123!")
-    LogCtrl->>DB: SELECT * FROM user WHERE user_nik = ?
-    DB-->>LogCtrl: Record User ($2y$12$g7sLANi...)
-    LogCtrl->>LogCtrl: Hash::check("Pasien123!", $2y$12$g7sLANi...)
-    alt Cocok
-        LogCtrl-->>Pasien: HTTP 200 OK -> Lanjut ke Verifikasi OTP
-    else Tidak Cocok
-        LogCtrl-->>Pasien: HTTP 401 Unauthorized (NIK atau kata sandi tidak sesuai)
+    Note over Klien,DB: FASE 2 - VERIFIKASI
+    Klien->>Log: POST /api/login (nik/email, password)
+    DB-->>Log: record user (user_password = hash)
+    Log->>Log: Hash::check(password, hash)
+    alt cocok
+        Log-->>Klien: 200 OK, lanjut OTP
+    else tidak cocok
+        Log-->>Klien: 401 Unauthorized
     end
 ```
 
@@ -81,11 +67,11 @@ sequenceDiagram
 
 ## 4. Berkas dan Potongan Kode Terkait
 
-### 4.1 Registrasi Pasien — [RegisterController.php](file:///root/Melissa/kliniku/backend/app/Http/Controllers/Api/RegisterController.php)
-Pada baris 73, kata sandi di-hash secara eksplisit sebelum disimpan ke database:
-```php
-// File: backend/app/Http/Controllers/Api/RegisterController.php (Baris 66-76)
+### 4.1 Registrasi Pasien
 
+**File**: `backend/app/Http/Controllers/Api/RegisterController.php` — baris 66-75, method `register()`
+
+```php
 $user = User::create([
     'user_id' => $userId,
     'user_role' => 'pasien',
@@ -93,19 +79,76 @@ $user = User::create([
     'user_nik' => $validated['nik'],
     'user_nowa' => $nowa,
     'user_email' => strtolower(trim($validated['email'])),
-    'user_password' => Hash::make($validated['password']), // <-- Bcrypt Hashing
+    'user_password' => Hash::make($validated['password']),
     'user_status' => 'aktif',
 ]);
 ```
 
-### 4.2 Verifikasi Login — [LoginController.php](file:///root/Melissa/kliniku/backend/app/Http/Controllers/Api/LoginController.php)
-Pada baris 58, kata sandi plaintext diverifikasi terhadap hash database menggunakan metode *constant-time comparison*:
-```php
-// File: backend/app/Http/Controllers/Api/LoginController.php (Baris 53-63)
+**Apa yang dilakukan**: baris 73 mengubah kata sandi plaintext menjadi hash bcrypt sebelum `INSERT`. Kata sandi asli tidak pernah ditulis ke database dan tidak dikembalikan pada response `201`.
 
-/** @var User|null $user */
+### 4.2 Pasien Walk-in di Loket
+
+**File**: `backend/app/Http/Controllers/Api/LoketController.php` — baris 198-207, method `pendaftaranWalkin()`
+
+```php
+$user = User::create([
+    'user_id' => $pasienUserId,
+    'user_role' => 'pasien',
+    'user_nama' => $request->nama,
+    'user_nik' => $request->nik,
+    'user_nowa' => $request->nowa,
+    'user_email' => $request->email,
+    'user_password' => Hash::make('Pasien' . date('Y') . '!'),
+    'user_status' => 'aktif',
+]);
+```
+
+**Apa yang dilakukan**: pasien baru dari loket mendapat kata sandi awal `Pasien<YYYY>!` (contoh `Pasien2026!`) yang di-hash pada baris 205. Kata sandi ini diasumsikan diganti pengguna setelah login pertama.
+
+### 4.3 Akun Dokter Baru
+
+**File**: `backend/app/Http/Controllers/Api/AdminDokterController.php` — baris 147-156, method `store()`
+
+```php
+User::create([
+    'user_id' => $dokterUserId,
+    'user_role' => 'dokter',
+    'user_nama' => trim((string) $input['nama']),
+    'user_nik' => $nik,
+    'user_nowa' => $nowa,
+    'user_email' => !empty($input['email']) ? trim((string) $input['email']) : null,
+    'user_password' => Hash::make($input['password'] ?? 'Dokter123!'),
+    'user_status' => 'aktif',
+]);
+```
+
+**Apa yang dilakukan**: kata sandi dari input admin, atau default `Dokter123!` bila kosong, di-hash pada baris 154.
+
+### 4.4 Verifikasi Login
+
+**File**: `backend/app/Http/Controllers/Api/LoginController.php` — method `login()`
+
+Login dokter/staf via email, baris 66-76:
+
+```php
+if ($loginEmail !== null) {
+    $user = User::with(['pasien.poli', 'dokter.poli', 'staf'])
+        ->where('user_email', $loginEmail)
+        ->first();
+
+    if (!$user || !Hash::check($validated['password'], $user->user_password)) {
+        return response()->json([
+            'success' => false,
+            'message' => 'Login gagal. Email atau kata sandi yang Anda masukkan tidak sesuai.',
+        ], 401);
+    }
+```
+
+Login pasien via NIK, baris 88-97:
+
+```php
 $user = User::with(['pasien.poli', 'dokter.poli', 'staf'])
-    ->where('user_nik', $validated['nik'])
+    ->where('user_nik', $loginNik)
     ->first();
 
 if (!$user || !Hash::check($validated['password'], $user->user_password)) {
@@ -116,70 +159,111 @@ if (!$user || !Hash::check($validated['password'], $user->user_password)) {
 }
 ```
 
-### 4.3 Proteksi Anti-Kebocoran Model — [User.php](file:///root/Melissa/kliniku/backend/app/Models/User.php)
-Pada baris 32-34, atribut `$hidden` memastikan atribut `user_password` tidak pernah dikembalikan ke luar server:
-```php
-// File: backend/app/Models/User.php (Baris 32-34)
+**Apa yang dilakukan**: `Hash::check()` membandingkan plaintext dengan hash. Gagal → `401`. Sukses belum berarti login selesai: OTP masih harus diverifikasi (lihat `03_ONE_TIME_PASSWORD_OTP.md`).
 
+### 4.5 Ganti Kata Sandi
+
+**File**: `backend/app/Http/Controllers/Api/LoginController.php` — baris 547-558, method `changePassword()`
+
+```php
+if (!Hash::check((string) $request->input('current_password'), $user->user_password)) {
+    return response()->json([
+        'success' => false,
+        'message' => 'Kata sandi lama yang Anda masukkan tidak sesuai.',
+        'errors' => [
+            'current_password' => ['Kata sandi lama tidak sesuai.'],
+        ],
+    ], 422);
+}
+
+$user->user_password = Hash::make((string) $request->input('password'));
+$user->save();
+```
+
+**Apa yang dilakukan**: kata sandi lama diverifikasi (baris 547); jika cocok, kata sandi baru di-hash (baris 557) dan disimpan.
+
+### 4.6 Reset Kata Sandi
+
+**File**: `backend/app/Http/Controllers/Api/PasswordResetController.php` — baris 314, method `resetPassword()`
+
+```php
+$user->user_password = Hash::make((string) $request->input('password'));
+$user->save();
+```
+
+**Apa yang dilakukan**: hanya dieksekusi setelah sesi reset (OTP + token) tervalidasi.
+
+### 4.7 Proteksi Anti-Kebocoran Model
+
+**File**: `backend/app/Models/User.php` — baris 32-39
+
+```php
 protected $hidden = [
     'user_password',
 ];
+
+public function getAuthPassword()
+{
+    return $this->user_password;
+}
 ```
 
-### 4.4 Konfigurasi Enkripsi — [config/hashing.php](file:///root/Melissa/kliniku/backend/config/hashing.php) & [.env](file:///root/Melissa/kliniku/backend/.env)
-```dotenv
-# File: backend/.env
-BCRYPT_ROUNDS=12
-```
-Konfigurasi `rounds=12` menjamin keseimbangan optimal antara beban server dan ketahanan terhadap serangan komputasi tinggi.
+**Apa yang dilakukan**: `$hidden` membuang `user_password` dari `toArray()`/JSON sehingga hash tidak ikut terkirim di response mana pun. `getAuthPassword()` memberi tahu guard kolom mana yang berperan sebagai password.
 
 ---
 
 ## 5. Rute API yang Menggunakan Fitur Ini
 
-### 5.1 Endpoint Pendaftaran Akun Pasien
-- **URL**: `/api/v1/register`
-- **Method**: `POST`
-- **Header**: `Content-Type: application/json`
-- **Payload Request**:
-  ```json
-  {
-    "nik": "3372091508980099",
-    "nama": "Budi Santoso",
-    "email": "budi@kliniku.id",
-    "nowa": "081299887766",
-    "password": "MySecretPassword123!",
-    "alamat": "Jl. Slamet Riyadi No. 10, Surakarta"
+| Endpoint | Method | Fungsi |
+| :--- | :---: | :--- |
+| `/api/register` | `POST` | Menyimpan hash saat akun pasien dibuat. |
+| `/api/login` | `POST` | Memverifikasi hash sebelum OTP dikirim. |
+| `/api/me/password` | `PUT` | Verifikasi kata sandi lama lalu simpan hash baru. |
+| `/api/reset-password` | `POST` | Menyimpan hash baru setelah reset tervalidasi. |
+| `/api/loket/pendaftaran-walkin` | `POST` | Membuat user pasien dengan kata sandi awal. |
+| `/api/admin/dokter` | `POST` | Membuat user dokter dengan kata sandi awal. |
+
+Contoh respons registrasi (tidak ada `user_password`):
+
+```json
+{
+  "success": true,
+  "message": "Pendaftaran akun pasien berhasil! Nomor Rekam Medis (RM) telah dibuat. Silakan melanjutkan ke halaman login.",
+  "data": {
+    "user_id": "USR-PAS-0105",
+    "user_nama": "Budi Santoso",
+    "user_nik": "3372091508980099",
+    "user_email": "budi@kliniku.id",
+    "pasien_norm": "RM-2026-0105"
   }
-  ```
-- **Respons Sukses (`201 Created`)**:
-  ```json
-  {
-    "success": true,
-    "message": "Pendaftaran akun pasien berhasil! Nomor Rekam Medis (RM) telah dibuat. Silakan melanjutkan ke halaman login.",
-    "data": {
-      "user_id": "USR-PAS-0105",
-      "user_nama": "Budi Santoso",
-      "user_nik": "3372091508980099",
-      "user_email": "budi@kliniku.id",
-      "pasien_norm": "RM-2026-0105"
-      // user_password TIDAK PERNAH ADA di sini
-    }
-  }
-  ```
+}
+```
 
 ---
 
-## 6. Pengujian Otomatis (Automated Testing)
+## 6. Pengujian Otomatis
 
-Pengujian fitur keamanan kata sandi terdaftar pada [SecurityFeaturesTest.php](file:///root/Melissa/kliniku/backend/tests/Feature/SecurityFeaturesTest.php).
+Dijalankan dari `backend/`:
 
-### Skenario Uji 1: Memverifikasi Kata Sandi Di-hash dengan Bcrypt
+```bash
+docker compose exec app php artisan test --filter=SecurityFeaturesTest
+```
+
+| Test | Yang diverifikasi |
+| :--- | :--- |
+| `test_registered_user_password_is_hashed_with_bcrypt_and_never_plaintext` | Hash berawalan `$2y$`, bukan plaintext, lolos `Hash::check`, gagal untuk kata sandi salah. |
+| `test_user_password_is_hidden_from_array_and_json_serialization` | `user_password` tidak ada di `toArray()` maupun `json_encode()`. |
+
+Potongan test pertama (`backend/tests/Feature/SecurityFeaturesTest.php` baris 34-68):
+
 ```php
 public function test_registered_user_password_is_hashed_with_bcrypt_and_never_plaintext(): void
 {
     $plainPassword = 'MySecretPassword123!';
     $nik = '3372091508980099';
+
+    // Clean up test NIK
+    User::where('user_nik', $nik)->delete();
 
     $response = $this->postJson('/api/v1/register', [
         'nik' => $nik,
@@ -192,6 +276,7 @@ public function test_registered_user_password_is_hashed_with_bcrypt_and_never_pl
 
     $response->assertStatus(201);
 
+    // Fetch user directly from database
     $user = User::where('user_nik', $nik)->first();
     $this->assertNotNull($user);
 
@@ -209,32 +294,10 @@ public function test_registered_user_password_is_hashed_with_bcrypt_and_never_pl
 }
 ```
 
-### Skenario Uji 2: Memverifikasi Tidak Ada Kebocoran Kata Sandi ke JSON/Array
-```php
-public function test_user_password_is_hidden_from_array_and_json_serialization(): void
-{
-    $user = User::where('user_role', 'pasien')->first();
-    $this->assertNotNull($user);
-
-    // Serialization to Array must not expose user_password
-    $userArray = $user->toArray();
-    $this->assertArrayNotHasKey('user_password', $userArray);
-
-    // Serialization to JSON must not expose user_password
-    $userJson = json_encode($user);
-    $this->assertStringNotContainsString('user_password', $userJson);
-}
-```
-
-### Cara Menjalankan Tes:
-```bash
-docker compose exec app php artisan test --filter SecurityFeaturesTest
-```
-
 ---
 
 ## 7. Rekomendasi untuk Pengembang Frontend
 
-1. **Gunakan Input Type yang Tepat**: Selalu gunakan `<input type="password">` pada antarmuka login dan registrasi agar karakter tidak terbaca di layar.
-2. **Koneksi Wajib HTTPS / TLS**: Pastikan komunikasi web production menggunakan protokol HTTPS (port 443) agar kata sandi terenkripsi saat transit dari browser ke web server.
-3. **Penyimpanan di Klien**: Frontend **dilarang menyimpan kata sandi** pengguna di `localStorage`, `sessionStorage`, atau *cookies*. Klien hanya boleh menyimpan token JWT sesi yang diterbitkan setelah seluruh tahap verifikasi login dan OTP selesai.
+1. Gunakan `<input type="password">` dan jangan pernah menyimpan kata sandi di `localStorage`/`sessionStorage`/cookie.
+2. Wajib HTTPS di produksi agar kata sandi tidak terbaca saat transit.
+3. Yang disimpan klien hanya JWT hasil verifikasi OTP, bukan kata sandi.
