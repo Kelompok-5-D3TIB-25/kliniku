@@ -1,115 +1,119 @@
-# Panduan Teknis Verifikasi Bot Google reCAPTCHA (CAPTCHA) — KLINIKU
+# Panduan Teknis Verifikasi Bot Google reCAPTCHA v2 (CAPTCHA) — KLINIKU
 
-Dokumen ini disusun khusus bagi tim pengembang frontend, backend, dan tim operasional sistem untuk memahami implementasi perlindungan bot otomatis menggunakan **Google reCAPTCHA v2** pada sistem autentikasi **KLINIKU**.
-
----
-
-## 1. Ringkasan Eksekutif & Latar Belakang
-
-Formulir login yang dapat diakses secara publik menjadi sasaran utama serangan otomasi siber, seperti:
-- **Credential Stuffing (OWASP OAT-008)**: Penyerang menggunakan daftar kombinasi akun hasil kebocoran data (*data breach*) dari situs lain untuk mencoba masuk secara massal ke KLINIKU.
-- **Brute Force & Dictionary Attacks (OWASP OAT-007)**: Bot menebak ribuan variasi kata sandi dalam hitungan detik.
-- **Application Denial of Service (DoS)**: Pengiriman request login masif yang membebani komputasi CPU akibat kalkulasi hash Bcrypt.
-
-Untuk menanggulangi ancaman tersebut, KLINIKU menerapkan **Google reCAPTCHA v2 ("Saya bukan robot" / Checkbox Challenge)** sebagai gerbang validasi awal sebelum pemeriksaan kredensial di database diproses.
+> **Ringkas**: token reCAPTCHA v2 diverifikasi server-side ke `siteverify` Google sebelum kredensial login diperiksa atau OTP reset kata sandi dikirim. Di `local`/`testing` ada token uji yang di-whitelist. Nomor baris mengacu pada revisi kode saat dokumen ini ditulis.
 
 ---
 
-## 2. Arsitektur & Cara Kerja Google reCAPTCHA v2
+## 1. Ringkasan
 
-Verifikasi reCAPTCHA melibatkan interaksi 3 pihak: **Browser Pengguna (Frontend)**, **Backend KLINIKU**, dan **Server Google Siteverify API**.
+| Aspek | Implementasi di KLINIKU |
+| :--- | :--- |
+| Service | `backend/app/Services/RecaptchaService.php::verify()` |
+| Dipakai di | `LoginController::login()`, `PasswordResetController::forgotPassword()` |
+| Validasi input | `backend/app/Http/Requests/LoginRequest.php` |
+| Konfigurasi | `RECAPTCHA_SITE_KEY`, `RECAPTCHA_SECRET_KEY` → `backend/config/services.php` |
+| Widget | `frontend/src/views/auth/LoginView.vue`, `AdminDokterLoginView.vue`, `ForgotPasswordView.vue` |
+| Perilaku gagal | `422` dengan `errors.recaptcha_token`, kredensial tidak diperiksa |
+
+---
+
+## 2. Arsitektur & Cara Kerja
+
+Verifikasi melibatkan tiga pihak: browser (widget Google), backend KLINIKU, dan Google Siteverify API.
+
+**Prinsip yang diterapkan kode:**
+
+1. **Server-side verification** — token tidak dipercaya dari frontend; backend memanggil Google langsung (`RecaptchaService`).
+2. **Fail-closed** — kegagalan HTTP, timeout, atau exception menghasilkan `false`, bukan lolos.
+3. **Bypass terkendali** — hanya di `local`/`testing` dan hanya untuk tiga token uji.
+4. **Defense in depth** — `LoginRequest` menormalkan alias token dan mewajibkan field ada sebelum controller dieksekusi.
+
+---
+
+## 3. Alur Kerja Sistem (Sequence Diagram)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Pengguna (Browser)
-    participant Front as Frontend (Client)
-    participant GoogleWidget as Widget Google reCAPTCHA
+    actor User as Pengguna
+    participant FE as Frontend Vue
     participant API as Backend KLINIKU
-    participant GoogleAPI as Google Siteverify API
+    participant G as Google Siteverify
 
-    User->>GoogleWidget: Klik Centang "Saya bukan robot"
-    GoogleWidget->>GoogleWidget: Evaluasi interaksi risiko (mouse movement, cookies, browser fingerprint)
-    GoogleWidget-->>Front: Terbitkan token respons (g-recaptcha-response)
-    
-    User->>Front: Klik Tombol "Masuk"
-    Front->>API: POST /api/v1/login (nik, password, recaptcha_token)
-    
-    Note over API,GoogleAPI: Verifikasi Server-to-Server
-    API->>GoogleAPI: POST https://www.google.com/recaptcha/api/siteverify<br/>(secret_key, response=recaptcha_token, remoteip)
-    GoogleAPI-->>API: JSON {"success": true, "challenge_ts": "...", "hostname": "..."}
-    
-    alt Token Valid (success: true)
-        API->>API: Lanjutkan verifikasi NIK & Kata Sandi
-        API-->>Front: HTTP 200 OK (Kirim OTP Email)
-    else Token Tidak Valid / Kadaluwarsa / Bot
-        API-->>Front: HTTP 422 Unprocessable Content (Verifikasi bot gagal)
+    User->>FE: Centang "Saya bukan robot"
+    FE-->>User: Token reCAPTCHA (callback grecaptcha)
+    User->>FE: Klik Masuk
+    FE->>API: POST /api/login (recaptcha_token, kredensial)
+    API->>G: POST /recaptcha/api/siteverify (secret, token, IP)
+    alt Google: success = true
+        G-->>API: { success: true }
+        API->>API: Verifikasi NIK/email + password
+        API-->>FE: 200 OK -> OTP email
+    else Token tidak valid / kedaluwarsa
+        G-->>API: { success: false }
+        API-->>FE: 422 Verifikasi reCAPTCHA gagal
     end
 ```
 
-### Prinsip Keamanan Validasi Token:
-1. **Server-Side Verification**: Token reCAPTCHA **wajib divalidasi oleh backend**. Validasi tidak boleh hanya dipercayakan pada antarmuka frontend karena penyerang dapat memanipulasi kode JavaScript.
-2. **Single-Use Token**: Setiap token respons dari Google hanya dapat digunakan **satu kali**. Jika token dicoba untuk request login kedua, Google Siteverify API akan mengembalikan `false` (error code: `timeout-or-duplicate`).
-3. **Masa Berlaku Singkat**: Token hanya berlaku selama 2 menit sejak diterbitkan oleh widget Google.
-
 ---
 
-## 3. Berkas dan Potongan Kode Terkait
+## 4. Berkas dan Potongan Kode Terkait
 
-### 3.1 Service Validasi — [RecaptchaService.php](file:///root/Melissa/kliniku/backend/app/Services/RecaptchaService.php)
-Service khusus yang bertanggung jawab melakukan komunikasi HTTP POST ke Google API:
+### 4.1 Service Validasi
+
+**File**: `backend/app/Services/RecaptchaService.php` — baris 21-54, method `verify()`
+
 ```php
-// File: backend/app/Services/RecaptchaService.php (Baris 20-48)
-
 public function verify(?string $token, ?string $ip = null): bool
 {
     if (empty($token)) {
         return false;
     }
 
-    // Bypass terkendali khusus lingkungan local / testing
-    if (app()->environment('testing', 'local') && in_array($token, ['test-valid-token', 'passthrough-token', 'valid-recaptcha-token'])) {
+    // Allow test token in local / testing environments
+    if (app()->environment('testing', 'local') && in_array($token, ['test-valid-token', 'passthrough-token', 'valid-recaptcha-token'], true)) {
         return true;
     }
 
     try {
-        $response = Http::asForm()->timeout(5)->post($this->verifyUrl, [
+        $response = Http::asForm()->timeout(6)->post($this->verifyUrl, [
             'secret' => $this->secretKey,
             'response' => $token,
             'remoteip' => $ip,
         ]);
 
-        if (!$response->successful()) {
-            return false;
+        if ($response->successful()) {
+            $body = $response->json();
+            return (bool) ($body['success'] ?? false);
         }
 
-        $data = $response->json();
-        return (bool) ($data['success'] ?? false);
+        Log::warning('Google reCAPTCHA verification failed HTTP status', [
+            'status' => $response->status(),
+            'body' => $response->body(),
+        ]);
+
+        return false;
     } catch (\Throwable $e) {
-        Log::error('reCAPTCHA Verification Error: ' . $e->getMessage());
+        Log::error('Exception during reCAPTCHA verification: ' . $e->getMessage());
         return false;
     }
 }
 ```
 
-### 3.2 Form Request Validation — [LoginRequest.php](file:///root/Melissa/kliniku/backend/app/Http/Requests/LoginRequest.php)
-Memastikan parameter `recaptcha_token` wajib ada sebelum controller dieksekusi:
+**Apa yang dilakukan**:
+
+- Baris 23-24: token kosong langsung gagal.
+- Baris 28-30: hanya di `local`/`testing`, token `test-valid-token`, `passthrough-token`, atau `valid-recaptcha-token` langsung valid.
+- Baris 33-37: `POST` form ke `$verifyUrl` (`https://www.google.com/recaptcha/api/siteverify`, baris 11), timeout 6 detik.
+- Baris 39-42: hanya `success: true` dari Google yang dianggap valid.
+- Baris 44-52: kegagalan HTTP/exception dicatat ke log lalu `false`.
+
+### 4.2 Penegakan di Controller Login
+
+**File**: `backend/app/Http/Controllers/Api/LoginController.php` — baris 41-52, method `login()`
+
 ```php
-// File: backend/app/Http/Requests/LoginRequest.php (Baris 27-32)
-
-return [
-    'nik' => ['required', 'string', 'regex:/^[0-9]{16}$/'],
-    'password' => ['required', 'string'],
-    'recaptcha_token' => ['required', 'string'],
-];
-```
-
-### 3.3 Penegakan di Controller — [LoginController.php](file:///root/Melissa/kliniku/backend/app/Http/Controllers/Api/LoginController.php)
-Controller memeriksa hasil verifikasi reCAPTCHA pada langkah paling pertama, **sebelum** query pencarian database atau kalkulasi hash Bcrypt dilakukan:
-```php
-// File: backend/app/Http/Controllers/Api/LoginController.php (Baris 40-50)
-
-// 1. Verifikasi Google reCAPTCHA v2 (Wajib Lolos Sebelum Database Dihubungi)
+// 1. Verify Google reCAPTCHA "I'm not a robot" token
 $isCaptchaValid = $this->recaptchaService->verify($validated['recaptcha_token'], $request->ip());
 
 if (!$isCaptchaValid) {
@@ -123,79 +127,126 @@ if (!$isCaptchaValid) {
 }
 ```
 
-### 3.4 Konfigurasi Kredensial — [config/services.php](file:///root/Melissa/kliniku/backend/config/services.php) & [.env](file:///root/Melissa/kliniku/backend/.env)
-```dotenv
-# File: backend/.env
-RECAPTCHA_SITE_KEY=6LfEiisuAAAAAM1dgo05Kv4IqPwYUF5NTWbDUN9V
-RECAPTCHA_SECRET_KEY=6LfEiisuAAAAAEPuGqfaxFfGOtUGHNdZq0djWVkd
+**Apa yang dilakukan**: verifikasi berjalan paling awal, sebelum query user dan `Hash::check`.
+
+### 4.3 Penegakan di Lupa Kata Sandi
+
+**File**: `backend/app/Http/Controllers/Api/PasswordResetController.php` — baris 54-62, method `forgotPassword()`
+
+```php
+if (!$this->recaptchaService->verify($request->input('recaptcha_token'), $request->ip())) {
+    return response()->json([
+        'success' => false,
+        'message' => 'Verifikasi reCAPTCHA gagal. Pastikan Anda telah mencentang widget "Saya bukan robot" dengan benar.',
+        'errors' => [
+            'recaptcha_token' => ['Verifikasi bot reCAPTCHA tidak valid atau telah kedaluwarsa.'],
+        ],
+    ], 422);
+}
 ```
-- `RECAPTCHA_SITE_KEY`: Kunci publik yang ditempel pada script frontend.
-- `RECAPTCHA_SECRET_KEY`: Kunci rahasia server-side yang **tidak boleh dibocorkan ke klien**.
+
+**Apa yang dilakukan**: OTP reset tidak dikirim sebelum token valid. Endpoint `verify-otp` dan `reset-password` tidak memakai reCAPTCHA.
+
+### 4.4 Form Request Validation
+
+**File**: `backend/app/Http/Requests/LoginRequest.php`
+
+Normalisasi alias token, baris 25-32:
+
+```php
+$token = $this->input('recaptcha_token')
+    ?? $this->input('g-recaptcha-response')
+    ?? $this->input('captcha_token')
+    ?? $this->input('recaptcha');
+
+if ($token !== null) {
+    $this->merge(['recaptcha_token' => $token]);
+}
+```
+
+Aturan validasi, baris 80-83:
+
+```php
+'recaptcha_token' => [
+    'required',
+    'string',
+],
+```
+
+**Apa yang dilakukan**: hanya memastikan token ada dan berupa string. Verifikasi ke Google tetap dilakukan service di controller.
+
+### 4.5 Konfigurasi Kredensial
+
+**File**: `backend/config/services.php` — baris 38-41
+
+```php
+'recaptcha' => [
+    'site_key' => env('RECAPTCHA_SITE_KEY', '6LfEiisuAAAAAM1dgo05Kv4IqPwYUF5NTWbDUN9V'),
+    'secret_key' => env('RECAPTCHA_SECRET_KEY', '6LfEiisuAAAAAEPuGqfaxFfGOtUGHNdZq0djWVkd'),
+],
+```
+
+| Variabel | Dipakai untuk |
+| :--- | :--- |
+| `RECAPTCHA_SITE_KEY` | Site key publik widget frontend. |
+| `RECAPTCHA_SECRET_KEY` | Secret server-side saat memanggil `siteverify`. |
+
+Domain deployment harus terdaftar di Google reCAPTCHA Admin Console agar widget tidak menampilkan *Invalid domain for site key*.
 
 ---
 
-## 4. Rute API dan Parameter Request/Response
+## 5. Rute API dan Parameter Request/Response
 
-### Endpoint Login Pasien
-- **URL**: `/api/v1/login` *(Alias: `/api/login`)*
-- **Method**: `POST`
-- **Header**: `Content-Type: application/json`
+### 5.1 Login
 
-#### Contoh Payload Request:
+- **URL**: `POST /api/v1/login` (alias `/api/login`)
+- **Payload**:
+
 ```json
 {
   "nik": "3372020912254658",
   "password": "Pasien123!",
-  "recaptcha_token": "03AFcWeA6d8... (token respons dari widget)"
+  "recaptcha_token": "03AFcWeA6d8..."
 }
 ```
 
-#### Skenario 1: Token Valid (`200 OK`)
-```json
-{
-  "success": true,
-  "message": "Kredensial dan reCAPTCHA valid. Kode OTP 6 digit telah dikirimkan ke email l***i@student.uns.ac.id.",
-  "step": "otp_verification",
-  "data": {
-    "otp_session_id": "otp_9c118683...",
-    "masked_email": "l***i@student.uns.ac.id",
-    "expires_in": 300
-  }
-}
-```
+Token valid → `200 OK` dengan `step: otp_verification` dan `otp_session_id`.
 
-#### Skenario 2: Token reCAPTCHA Ditolak / Tidak Valid (`422 Unprocessable Content`)
+Token ditolak → `422`:
+
 ```json
 {
   "success": false,
   "message": "Verifikasi reCAPTCHA gagal. Pastikan Anda telah mencentang widget \"Saya bukan robot\" dengan benar.",
   "errors": {
-    "recaptcha_token": [
-      "Verifikasi bot reCAPTCHA tidak valid atau telah kedaluwarsa."
-    ]
+    "recaptcha_token": ["Verifikasi bot reCAPTCHA tidak valid atau telah kedaluwarsa."]
   }
 }
 ```
 
-#### Skenario 3: Parameter `recaptcha_token` Dikosongkan (`422 Unprocessable Content`)
-```json
-{
-  "message": "Parameter recaptcha_token (atau token bot) wajib disertakan.",
-  "errors": {
-    "recaptcha_token": [
-      "Parameter recaptcha_token (atau token bot) wajib disertakan."
-    ]
-  }
-}
-```
+Token tidak dikirim → `422` dari validasi (`recaptcha_token.required`).
+
+### 5.2 Lupa Kata Sandi
+
+- **URL**: `POST /api/v1/forgot-password`
+- **Payload**: `nik`, `email`, dan `recaptcha_token` (wajib semua).
 
 ---
 
-## 5. Pengujian Otomatis (Automated Testing)
+## 6. Pengujian Otomatis
 
-Pengujian fitur CAPTCHA terdaftar pada [SecurityFeaturesTest.php](file:///root/Melissa/kliniku/backend/tests/Feature/SecurityFeaturesTest.php).
+```bash
+docker compose exec app php artisan test --filter=SecurityFeaturesTest
+```
 
-### Skenario Uji 1: Login Berhasil dengan Token Valid
+| Test | Yang diverifikasi |
+| :--- | :--- |
+| `test_login_succeeds_with_valid_captcha_token` | Token uji `test-valid-token` → `200`, `step: otp_verification`. |
+| `test_login_fails_with_invalid_captcha_token` | Service di-mock `false` → `422` dengan pesan `recaptcha_token`. |
+| `test_login_fails_when_captcha_token_is_missing` | Tanpa token → `422` validation error. |
+
+Potongan test pertama (`backend/tests/Feature/SecurityFeaturesTest.php` baris 90-105):
+
 ```php
 public function test_login_succeeds_with_valid_captcha_token(): void
 {
@@ -215,100 +266,37 @@ public function test_login_succeeds_with_valid_captcha_token(): void
 }
 ```
 
-### Skenario Uji 2: Login Gagal saat Token Ditolak oleh Google API
-```php
-public function test_login_fails_with_invalid_captcha_token(): void
-{
-    // Mock RecaptchaService agar mengembalikan false
-    $this->mock(RecaptchaService::class, function ($mock) {
-        $mock->shouldReceive('verify')->andReturn(false);
-    });
-
-    $response = $this->postJson('/api/v1/login', [
-        'nik' => '3372020912254658',
-        'password' => 'Pasien123!',
-        'recaptcha_token' => 'invalid-bot-challenge-token',
-    ]);
-
-    $response->assertStatus(422);
-    $response->assertJson([
-        'success' => false,
-        'errors' => [
-            'recaptcha_token' => ['Verifikasi bot reCAPTCHA tidak valid atau telah kedaluwarsa.'],
-        ],
-    ]);
-}
-```
-
-### Skenario Uji 3: Login Ditolak Jika Token Tidak Disertakan
-```php
-public function test_login_fails_when_captcha_token_is_missing(): void
-{
-    $response = $this->postJson('/api/v1/login', [
-        'nik' => '3372020912254658',
-        'password' => 'Pasien123!',
-    ]);
-
-    $response->assertStatus(422);
-    $response->assertJsonValidationErrors(['recaptcha_token']);
-}
-```
-
 ---
 
-## 6. Panduan untuk Pengembang Frontend (Web & Mobile)
+## 7. Panduan untuk Pengembang Frontend
 
-Implementasi acuan dapat dilihat langsung pada berkas GUI Test Client [frontend/index.html](file:///root/Melissa/kliniku/frontend/index.html).
+Widget dirender manual dengan `grecaptcha.render()` di Vue. **File**: `frontend/src/views/auth/LoginView.vue` — baris 29-48 (pola sama di `AdminDokterLoginView.vue` dan `ForgotPasswordView.vue`):
 
-### 1. Muat Script Google reCAPTCHA
-Tambahkan baris berikut di dalam tag `<head>`:
-```html
-<script src="https://www.google.com/recaptcha/api.js" async defer></script>
+```js
+// State Google reCAPTCHA v2
+const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY || '6LfEiisuAAAAAM1dgo05Kv4IqPwYUF5NTWbDUN9V'
+const recaptchaContainerRef = ref(null)
+const recaptchaToken = ref('')
+const recaptchaLoadError = ref(false)
+let recaptchaWidgetId = null
+
+const renderRecaptchaWidget = () => {
+  if (!recaptchaContainerRef.value || !window.grecaptcha?.render || recaptchaWidgetId !== null) {
+    return
+  }
+  try {
+    recaptchaWidgetId = window.grecaptcha.render(recaptchaContainerRef.value, {
+      sitekey: recaptchaSiteKey,
+      callback: (token) => {
+        recaptchaToken.value = token
+        if (errorMessage.value) {
+          errorMessage.value = ''
+        }
+      },
 ```
 
-### 2. Render Widget pada Form Login
-Letakkan elemen `div` widget tepat di atas tombol submit:
-```html
-<div class="g-recaptcha" 
-     data-sitekey="6LfEiisuAAAAAM1dgo05Kv4IqPwYUF5NTWbDUN9V" 
-     data-callback="onCaptchaResolved">
-</div>
-```
+**Praktik yang diterapkan**:
 
-### 3. Tangani Callback JavaScript
-```javascript
-let currentCaptchaToken = '';
-
-function onCaptchaResolved(token) {
-    currentCaptchaToken = token;
-}
-
-async function handleLoginSubmit(event) {
-    event.preventDefault();
-    
-    if (!currentCaptchaToken) {
-        alert('Silakan centang "Saya bukan robot" terlebih dahulu.');
-        return;
-    }
-
-    const payload = {
-        nik: document.getElementById('login-nik').value,
-        password: document.getElementById('login-password').value,
-        recaptcha_token: currentCaptchaToken
-    };
-
-    const res = await fetch('/api/v1/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify(payload)
-    });
-    
-    const data = await res.json();
-    if (!res.ok) {
-        // Reset widget jika login gagal agar pengguna dapat mencoba kembali
-        grecaptcha.reset();
-        currentCaptchaToken = '';
-        alert(data.message || 'Login gagal.');
-    }
-}
-```
+1. Token disimpan di state (`recaptchaToken`) dan dikirim sebagai `recaptcha_token`.
+2. Callback `expired-callback` dan `error-callback` mengosongkan token.
+3. Setelah request gagal, widget di-reset agar pengguna bisa mencoba lagi.
