@@ -1,13 +1,13 @@
-# Panduan Deployment Backend API KLINIKU ke Render (Standalone REST API)
+# Panduan Deployment Backend API KLINIKU ke Render + Database TiDB Cloud
 
-Panduan ini menjelaskan cara men-deploy **hanya folder `backend/`** (Laravel 13 REST API) ke **Render** sebagai layanan API publik yang berdiri sendiri (*standalone*), sehingga dapat diakses dan dikonsumsi oleh proyek frontend, aplikasi mobile, atau layanan eksternal lainnya.
+Panduan ini men-deploy **hanya folder `backend/`** (Laravel 13 REST API) ke **Render** sebagai layanan API publik, dengan database MySQL-compatible **TiDB Cloud**.
 
 ---
 
 ## 1. Arsitektur Layanan
 
 ```text
-[Proyek Eksternal / Frontend / Mobile App]
+[Frontend Vue di InfinityFree / klien lain]
                   │
                   ▼  HTTPS (REST JSON + Bearer JWT)
    https://kliniku-api.onrender.com/api/...
@@ -15,92 +15,132 @@ Panduan ini menjelaskan cara men-deploy **hanya folder `backend/`** (Laravel 13 
                   ▼
      Render Web Service (Docker PHP 8.4 + Nginx)
                   │
-                  ▼  MySQL TCP/SSL (Port 3306 / Custom)
-   Managed MySQL Eksternal (Aiven / TiDB Cloud / Filess.io)
+                  ▼  MySQL protocol + TLS, port 4000
+       TiDB Cloud (MySQL-compatible)
+```
+
+Render tidak menyediakan MySQL native (hanya PostgreSQL), dan runtime PHP tidak tersedia sebagai runtime native — karena itu backend dijalankan sebagai **Docker Web Service**, dengan database di TiDB Cloud.
+
+---
+
+## 2. Prasyarat
+
+- Repositori GitHub proyek KLINIKU (branch `main`).
+- Akun Render dan akun TiDB Cloud (keduanya gratis).
+- `mysql` client di mesin lokal untuk import dump (atau gunakan SQL Editor TiDB untuk perintah kecil).
+- File dump database terbaru, mis. `if0_43497622_kliniku.sql`.
+- `.env` produksi lama Anda (untuk `APP_KEY`, `JWT_SECRET`, kredensial SMTP dan reCAPTCHA).
+
+---
+
+## 3. Bagian A — Menyiapkan Database TiDB Cloud
+
+### A.1 Buat cluster
+
+1. Login ke [tidbcloud.com](https://tidbcloud.com) → **Create Cluster** → pilih tipe gratis (**Starter/Serverless**).
+2. Pilih region **Singapore** (sama dengan region Render agar latensi rendah).
+3. Tunggu cluster aktif, lalu buka panel **Connect**.
+
+### A.2 Catat kredensial
+
+Dari panel **Connect** ambil:
+
+| Parameter | Nilai TiDB |
+| :--- | :--- |
+| Host | `gateway01.<region>.prod.aws.tidbcloud.com` (sesuai cluster Anda) |
+| Port | **`4000`** (bukan 3306) |
+| User | mis. `2xxxxxxxx.root` |
+| Password | password yang dibuat saat cluster dibuat |
+| CA cert | unduh dari panel Connect, mis. `isrgrootx1.pem` (Serverless) atau `ca.pem` (Dedicated) |
+
+Simpan file CA ke `backend/database/certs/tidb-ca.pem` (sudah disediakan folder + README-nya di repo).
+
+### A.3 Izinkan koneksi
+
+Halaman **Network Access** cluster → tambahkan CIDR `0.0.0.0/0`.
+Render free tier tidak memberi IP keluar statis, sehingga allowlist terbuka lebar; TiDB wajib TLS dan Anda harus memakai password kuat.
+
+### A.4 Buat database
+
+Buka **SQL Editor** TiDB, jalankan:
+
+```sql
+CREATE DATABASE IF NOT EXISTS kliniku
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+### A.5 Import dump database
+
+Dari mesin lokal (file CA menyesuaikan unduhan Anda):
+
+```bash
+mysql --host <DB_HOST> --port 4000 --user <DB_USERNAME> -p \
+  --ssl-mode=VERIFY_IDENTITY --ssl-ca=isrgrootx1.pem \
+  kliniku < if0_43497622_kliniku.sql
+```
+
+Alternatif tanpa data lama: setelah service Render hidup, jalankan migrasi + seeder dari lokal dengan `DB_*` mengarah ke TiDB:
+
+```bash
+php artisan migrate:fresh --seed --force
 ```
 
 > [!IMPORTANT]
-> **Mengapa menggunakan MySQL Eksternal?**
-> Render hanya menyediakan **PostgreSQL** secara *native* dan tidak menyediakan Managed MySQL. Karena skema migrasi KLINIKU menggunakan fitur spesifik MySQL (`enum`, `CHECK` constraint), gunakan layanan MySQL eksternal gratis seperti **Aiven for MySQL**, **TiDB Cloud**, atau **Filess.io**.
+> Jika meng-import data lama, gunakan **`APP_KEY` yang sama** dengan `.env` produksi lama. Kolom rekam medis dienkripsi AES-256 dengan `APP_KEY`; kunci berbeda membuat data lama tidak bisa didekripsi.
 
 ---
 
-## 2. Persiapan Database MySQL Eksternal
+## 4. Bagian B — Berkas Docker yang Sudah Disiapkan
 
-1. Buat instance **MySQL 8.x** di penyedia pilihan Anda (misalnya Aiven / TiDB Cloud / Filess.io).
-2. Buat database bernama `kliniku` (atau gunakan nama database default yang diberikan penyedia).
-3. Catat kredensial koneksi berikut:
-   - `DB_HOST`
-   - `DB_PORT` (umumnya `3306`, atau port khusus seperti `20xxx` di Aiven)
-   - `DB_DATABASE`
-   - `DB_USERNAME`
-   - `DB_PASSWORD`
+File berikut sudah ada di repo:
 
----
+| File | Fungsi |
+| :--- | :--- |
+| `backend/Dockerfile` | Image produksi: PHP 8.4 + Nginx, `composer install --no-dev`, permission `storage`/`bootstrap/cache`, dan hook agar nginx listen di `$PORT` dari Render. |
+| `backend/.dockerignore` | Mengecualikan `vendor`, `tests`, `.env`, log/cache agar image kecil dan tidak membocorkan rahasia. |
+| `backend/database/certs/README.md` | Petunjuk meletakkan CA certificate TiDB. |
 
-## 3. Membuat `backend/Dockerfile` untuk Render
-
-Karena kode aplikasi berada di subdirektori `backend/`, buat file `backend/Dockerfile` agar Render dapat mem-build image produksi yang ringkas tanpa `devDependencies`:
-
-```dockerfile
-FROM shinsenter/laravel:php8.4-nginx
-
-WORKDIR /var/www/html
-
-# Salin seluruh kode backend ke dalam image
-COPY . /var/www/html
-
-# Install dependensi Composer khusus produksi
-RUN composer install --no-dev --optimize-autoloader --no-interaction \
-    && rm -rf tests .phpunit.result.cache \
-    && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache \
-    && chmod -R 775 /var/www/html/storage /var/www/html/bootstrap/cache
-
-# Pastikan Nginx listen di port 80 (cocok dengan env PORT=80 di Render)
-EXPOSE 80
-```
-
-Commit dan push `backend/Dockerfile` ke branch `main` di GitHub sebelum membuat service di Render.
+Tidak perlu menambah `render.yaml`; konfigurasi service dilakukan lewat dashboard Render pada langkah berikut.
 
 ---
 
-## 4. Konfigurasi Web Service di Render
+## 5. Bagian C — Membuat Web Service di Render
 
-1. Masuk ke **Render Dashboard** $\rightarrow$ **New +** $\rightarrow$ **Web Service**.
-2. Hubungkan repositori GitHub proyek KLINIKU.
-3. Isi pengaturan utama berikut:
-   - **Name**: `kliniku-api` (atau sesuai keinginan)
-   - **Region**: `Singapore` (terdekat dengan Indonesia)
+1. Render Dashboard → **New +** → **Web Service** → hubungkan repositori GitHub KLINIKU.
+2. Isi konfigurasi:
+   - **Name**: `kliniku-api`
+   - **Region**: `Singapore`
    - **Branch**: `main`
    - **Root Directory**: `backend`
    - **Runtime**: `Docker`
-   - **Instance Type**: `Free` (atau `Starter` jika ingin tanpa *cold start*)
+   - **Instance Type**: `Free` (catatan: tidur setelah idle) atau `Starter`
    - **Health Check Path**: `/up`
-4. Di bagian **Environment Variables**, tambahkan variabel berikut:
+3. Tambahkan **Environment Variables**:
 
 ```dotenv
 APP_NAME=KLINIKU
 APP_ENV=production
-APP_KEY=ISI_DENGAN_APP_KEY_ANDA
+APP_KEY=base64:...                # WAJIB sama dengan APP_KEY produksi lama jika import data terenkripsi
 APP_DEBUG=false
 APP_URL=https://kliniku-api.onrender.com
 APP_LOCALE=id
 APP_FALLBACK_LOCALE=en
 
-PORT=80
 BCRYPT_ROUNDS=12
-
 LOG_CHANNEL=stderr
 LOG_LEVEL=error
+LARAVEL_AUTO_MIGRATION=0
 
 DB_CONNECTION=mysql
-DB_HOST=HOST_MYSQL_EKSTERNAL_ANDA
-DB_PORT=3306
+DB_HOST=gateway01.<region>.prod.aws.tidbcloud.com
+DB_PORT=4000
 DB_DATABASE=kliniku
-DB_USERNAME=USER_MYSQL_ANDA
-DB_PASSWORD=PASSWORD_MYSQL_ANDA
+DB_USERNAME=2xxxxxxxx.root
+DB_PASSWORD=<password-tidb>
+MYSQL_ATTR_SSL_CA=/var/www/html/database/certs/tidb-ca.pem
 
 SESSION_DRIVER=database
+SESSION_LIFETIME=120
 CACHE_STORE=database
 QUEUE_CONNECTION=database
 
@@ -108,7 +148,7 @@ MAIL_MAILER=smtp
 MAIL_HOST=smtp.gmail.com
 MAIL_PORT=587
 MAIL_USERNAME=lintarkertapati@student.uns.ac.id
-MAIL_PASSWORD=wbsuwpicpuccabsl
+MAIL_PASSWORD=<app-password-gmail>
 MAIL_ENCRYPTION=tls
 MAIL_FROM_ADDRESS=lintarkertapati@student.uns.ac.id
 MAIL_FROM_NAME=KLINIKU
@@ -116,69 +156,69 @@ MAIL_FROM_NAME=KLINIKU
 RECAPTCHA_SITE_KEY=6LfEiisuAAAAAM1dgo05Kv4IqPwYUF5NTWbDUN9V
 RECAPTCHA_SECRET_KEY=6LfEiisuAAAAAEPuGqfaxFfGOtUGHNdZq0djWVkd
 
-JWT_SECRET=qOzfscDArQqhNI8PzEzxNC9I1OwRu/T/mnQO+YY3sco=
+JWT_SECRET=<secret-jwt-anda>
 JWT_TTL=86400
 ```
 
 > [!TIP]
-> - `LOG_CHANNEL=stderr` sangat disarankan di Render agar seluruh log error Laravel langsung tampil di tab **Logs** Render Dashboard.
-> - `PORT=80` memberi tahu Render agar meneruskan trafik HTTPS eksternal ke port `80` Nginx di dalam container.
-
-5. Klik **Create Web Service** dan tunggu hingga proses build Docker & deploy berstatus **Live**.
+> - **Jangan set `PORT`.** Render menyuntikkan `$PORT` sendiri dan hook di `Dockerfile` menyesuaikan listen nginx.
+> - `LOG_CHANNEL=stderr` membuat log Laravel tampil di tab **Logs** Render.
+> - `LARAVEL_AUTO_MIGRATION=0` mematikan migrasi otomatis saat container start (skema/data sudah di-import manual ke TiDB).
+> - `MYSQL_ATTR_SSL_CA` dibaca `config/database.php` (`Mysql::ATTR_SSL_CA`) untuk koneksi TLS ke TiDB.
+4. **Create Web Service**, lalu tunggu build Docker dan status **Live**.
+5. Aktifkan **Auto-Deploy** agar setiap push ke `main` otomatis di-deploy ulang.
 
 ---
 
-## 5. Menjalankan Migrasi & Seeder Database
-
-Setelah service **Live**, buka tab **Shell** di Render Dashboard (atau jalankan sekali dari lokal ke host MySQL eksternal tersebut):
+## 6. Bagian D — Verifikasi
 
 ```bash
-php artisan migrate --force --seed
+# Health check Laravel
+curl https://<service>.onrender.com/up
+
+# Endpoint publik + bukti koneksi database
+curl https://<service>.onrender.com/api/polis
+curl https://<service>.onrender.com/api/booking/dokter
 ```
 
-Perintah ini akan membuat seluruh 13 tabel KLINIKU sekaligus mengisi data awal poliklinik, dokter, admin, jadwal, dan pasien (termasuk akun dokter/admin/pasien untuk pengujian).
+Uji juga alur login (reCAPTCHA + OTP email) dari frontend atau Postman. Jika email OTP gagal terkirim, cek tab Logs Render (kemungkinan SMTP diblokir atau App Password salah).
 
 ---
 
-## 6. Mengakses API dari Proyek Lain (Eksternal)
+## 7. Bagian E — Menghubungkan Frontend ke API Render
 
-Setelah deploy berhasil, API dapat langsung dipanggil dari proyek lain menggunakan URL Render Anda:
+API berpindah domain, jadi frontend harus di-build ulang dengan base URL baru:
 
-- **Base URL**: `https://kliniku-api.onrender.com/api` *(atau `https://kliniku-api.onrender.com/api/v1`)*
-- **CORS**: Secara default Laravel 13 mengizinkan origin `*` pada rute `/api/*`, sehingga proyek frontend/web eksternal di domain mana pun dapat langsung mengakses endpoint ini.
+```bash
+cd frontend
+VITE_API_BASE_URL=https://<service>.onrender.com/api npm run build
+```
 
-### Contoh Pengujian Cepat
+Upload ulang isi `frontend/dist/` ke `/htdocs` InfinityFree (lihat `DEPLOYMENT_INFINITYFREE.md`).
 
-1. **Cek Health & Endpoint Publik**:
-   ```bash
-   curl https://kliniku-api.onrender.com/up
-   curl https://kliniku-api.onrender.com/api/polis
-   ```
-2. **Contoh Konsumsi dari Proyek Lain (`fetch` / `axios`)**:
-   ```js
-   const API_BASE = 'https://kliniku-api.onrender.com/api';
-
-   // 1. Ambil daftar poliklinik (Publik)
-   const polis = await fetch(`${API_BASE}/polis`).then((r) => r.json());
-
-   // 2. Akses endpoint terproteksi dengan JWT Bearer Token
-   const me = await fetch(`${API_BASE}/me`, {
-     headers: {
-       Accept: 'application/json',
-       Authorization: `Bearer ${token}`,
-     },
-   }).then((r) => r.json());
-   ```
-
-Referensi lengkap seluruh endpoint, payload, dan skema respons tersedia di [API_DOCUMENTATION.md](file:///root/Melissa/kliniku/backend/docs/API_DOCUMENTATION.md).
+CORS tidak perlu dikonfigurasi: default Laravel mengizinkan origin `*` untuk rute `/api/*`, dan autentikasi memakai header `Authorization: Bearer` (bukan cookie), sehingga tidak ada masalah kredensial lintas origin.
 
 ---
 
-## 7. Troubleshooting Umum di Render
+## 8. Troubleshooting Umum
 
 | Masalah | Penyebab | Solusi |
 | :--- | :--- | :--- |
-| **Request pertama lambat (30–50 detik)** | Tier *Free* Render melakukan *sleep* setelah ~15 menit *idle*. | Perilaku normal tier gratis; gunakan cron ping berkala ke `/up` atau upgrade ke tier *Starter*. |
-| **Koneksi MySQL ditolak (`SSL required`)** | Penyedia seperti Aiven/TiDB mewajibkan koneksi SSL. | Tambahkan `MYSQL_ATTR_SSL_CA=/etc/ssl/certs/ca-certificates.crt` pada Environment Variables Render. |
-| **502 Bad Gateway saat deploy** | Render tidak mendeteksi port container yang terbuka. | Pastikan `PORT=80` terpasang di Environment Variables Render sesuai `EXPOSE 80` pada `Dockerfile`. |
-| **reCAPTCHA gagal saat login dari proyek lain** | Domain proyek pemanggil belum terdaftar di Google reCAPTCHA. | Daftarkan domain proyek pemanggil ke **Google reCAPTCHA Admin Console** untuk `RECAPTCHA_SITE_KEY` yang dipakai. |
+| **502 Bad Gateway** | Container tidak listen di port yang diteruskan Render. | Pastikan tidak men-set `PORT` manual dan hook `05-listen-port` ada di image (cek log build). |
+| **`SSL connection is required` saat query** | TiDB menolak koneksi tanpa TLS. | Set `MYSQL_ATTR_SSL_CA` ke path file CA yang benar di dalam container. |
+| **`Unknown database` / akses ditolak** | Database belum dibuat atau user tidak punya hak. | Jalankan `CREATE DATABASE` di SQL Editor; cek kredensial dari panel Connect. |
+| **Request pertama lambat 30–60 detik** | Free tier Render tidur setelah ~15 menit idle. | Normal; gunakan cron ping ke `/up` atau upgrade ke Starter. |
+| **Data rekam medis tidak terbaca** | `APP_KEY` berbeda dari key saat data dienkripsi. | Gunakan kembali `APP_KEY` produksi lama. |
+| **Widget reCAPTCHA error pada domain** | Domain frontend belum didaftarkan. | Tambahkan domain frontend di Google reCAPTCHA Admin Console. |
+| **Log kosong di dashboard** | `LOG_CHANNEL` bukan `stderr`. | Set `LOG_CHANNEL=stderr`. |
+
+---
+
+## 9. Catatan Kompatibilitas TiDB dengan Skema KLINIKU
+
+- TiDB berjalan normal untuk `enum`, index, `AUTO_INCREMENT`, dan query Eloquent yang dipakai KLINIKU.
+- **Foreign key**: TiDB menerima sintaks foreign key tetapi tidak menegakkannya seperti InnoDB. Validasi relasi tetap dilakukan aplikasi.
+- **Row locking**: perilaku `SELECT ... FOR UPDATE` TiDB tidak identik dengan InnoDB (tanpa gap lock penuh). Setelah deploy, uji ulang skenario kuota booking (dua pasien memesan slot terakhir bersamaan). Bila oversell muncul lagi, pertimbangkan transaksi `READ COMMITTED` atau counter kuota eksplisit.
+- **Cache/session di database**: tabel `cache`, `cache_locks`, dan `sessions` ikut di-import sehingga `CACHE_STORE=database` dan `SESSION_DRIVER=database` langsung berfungsi.
+
+Referensi lengkap endpoint: [API_DOCUMENTATION.md](../../backend/docs/API_DOCUMENTATION.md).

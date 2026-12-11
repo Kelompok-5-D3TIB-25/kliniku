@@ -359,6 +359,7 @@ Cara kerja: `.env` → dibaca oleh `config/*.php` lewat `env()` → tersedia seb
 | `DB_USERNAME` | `kliniku` / `if0_xxx` | ...`username` | User database. |
 | `DB_PASSWORD` | `secret` / password panel | ...`password` | Password database. |
 | `DB_CHARSET` / `DB_COLLATION` | `utf8mb4` / `utf8mb4_unicode_ci` | ... | Encoding koneksi. |
+| `MYSQL_ATTR_SSL_CA` | (kosong) / `/var/www/html/database/certs/tidb-ca.pem` | `database.connections.mysql.options` | Path CA certificate untuk koneksi TLS ke MySQL/TiDB (wajib di TiDB Cloud). |
 
 ### 7.3 Session, Cache, Queue, Filesystem
 

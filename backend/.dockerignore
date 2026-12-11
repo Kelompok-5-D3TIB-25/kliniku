@@ -1,0 +1,30 @@
+# Git & editor
+.git
+.gitignore
+.editorconfig
+.phpunit.result.cache
+
+# Secrets & environment lokal (diisi lewat Environment Variables Render)
+.env
+.env.*
+!.env.example
+
+# Dependensi yang di-install ulang di dalam image
+vendor
+node_modules
+
+# Tidak perlu di produksi
+tests
+phpunit.xml
+docker-compose.yml
+Dockerfile
+.dockerignore
+deploy_stage
+database/kliniku_dump.sql
+
+# Isi folder runtime (folder tetap dibuat oleh COPY)
+storage/logs/*
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+bootstrap/cache/*.php
